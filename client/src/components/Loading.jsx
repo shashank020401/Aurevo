@@ -1,716 +1,486 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  motion,
   AnimatePresence,
   MotionConfig,
-  useAnimationControls,
-  useMotionTemplate,
-  useMotionValue,
+  motion,
   useSpring,
   useTransform,
 } from "framer-motion";
-import { Renderer, Program, Mesh, Triangle } from "ogl";
+import * as THREE from "three";
 
 /**
- * Aurevo loading page
- *   npm i framer-motion ogl
+ * Aurevo loading page, "AI core" edition (black & white)
+ *   npm i framer-motion three
  *
- * Props
- * - message:  one fixed message (optional). Leave empty to cycle `messages`.
- * - messages: list of messages that rotate while loading.
- * - progress: 0-100 if you know the real progress. Leave undefined and the bar
- *             eases toward ~94% on its own until you unmount the page.
+ * <AurevoLoadingCore />                    // self-running progress + status
+ * <AurevoLoadingCore progress={42} />      // drive it yourself (0 to 100)
+ * <AurevoLoadingCore message="Saving…" />  // pin one status line
  *
- * Try it: move the mouse (the orange field bends and the mascot follows with
- * its eyes), hover the letters, click the mascot.
+ * Inspired by the "AI technology product loading animation" family of HMI
+ * loaders: a glowing particle core, orbiting light lines with long comet
+ * tails, radiating pulse rings and rays, all on black.
+ *
+ * Everything in the scene is drawn with small GLSL shaders in three.js:
+ *  - CORE   : ~3,000 particles on a sphere, rippling, with a scanning band
+ *  - COMETS : three tilted rings, two comets each, fading tails
+ *  - DIAL   : a 140-dot progress ring that lights up clockwise from the top
+ *  - PULSES : expanding rings + radiating rays
+ * Move the cursor to tilt the whole core; click or tap to send a pulse.
+ * Progress makes everything spin faster and glow brighter.
  */
 
-const DEFAULT_MESSAGES = [
-  "Unfolding your notes…",
-  "Sharpening the pencils…",
-  "Gathering the good ideas…",
-  "Almost there…",
+const STATUS = [
+  "Warming up the canvas",
+  "Sketching your layout",
+  "Picking fonts and colors",
+  "Polishing the details",
+  "Almost there",
 ];
 
-/* ------------------------- OGL: flowing contour field ------------------------- */
+/* -------------------------------- shaders -------------------------------- */
 
-const vertex = /* glsl */ `
-  attribute vec2 position;
-  attribute vec2 uv;
-  varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = vec4(position, 0.0, 1.0); }
+const softPoint = /* glsl */ `
+  float soft() { return smoothstep(0.5, 0.0, length(gl_PointCoord - 0.5)); }
 `;
 
-const fragment = /* glsl */ `
-  precision highp float;
-  uniform float uTime;
-  uniform float uProg;
-  uniform vec2 uRes;
-  uniform vec2 uMouse;
-  varying vec2 vUv;
-
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-  }
-  float fbm(vec2 p) {
-    float v = 0.0, a = 0.5;
-    for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.02; a *= 0.5; }
-    return v;
-  }
-
+const coreVert = /* glsl */ `
+  uniform float uTime, uProg, uPulse, uScale, uCam;
+  attribute float aRand;
+  varying float vA;
   void main() {
-    float asp = uRes.x / uRes.y;
-    vec2 p = (vUv - 0.5) * vec2(asp, 1.0) * 2.0;
-    vec2 m = (uMouse - 0.5) * vec2(asp, 1.0) * 2.0;
-    float t = uTime * 0.08;
-
-    vec2 q = vec2(fbm(p * 1.2 + t), fbm(p * 1.2 - t + 4.0));
-    float n = fbm(p * 1.1 + 2.2 * q + vec2(t * 0.6, -t * 0.4));
-
-    float d = length(p - m);
-    float glow = exp(-d * d * 2.2);
-    n += glow * 0.12;
-
-    // topographic contour lines that drift
-    float l = abs(fract(n * 10.0 - uTime * 0.35) - 0.5);
-    float line = 1.0 - smoothstep(0.0, 0.035, l);
-    float soft = 1.0 - smoothstep(0.0, 0.12, l);
-
-    vec3 orange = vec3(1.0, 0.322, 0.0);
-    vec3 deep = vec3(0.62, 0.17, 0.0);
-    vec3 yellow = vec3(0.992, 0.773, 0.122);
-    vec3 ink = vec3(0.169, 0.078, 0.031);
-
-    vec3 col = mix(orange, deep, smoothstep(0.35, 0.8, n) * 0.7);
-    col = mix(col, yellow, line * (0.12 + 0.55 * glow + 0.25 * uProg));
-    col += yellow * soft * glow * 0.12;
-
-    // a soft pulse leaves the center as loading progresses
-    float r = length(p);
-    float ring = exp(-pow((r - uProg * 1.6) * 3.0, 2.0));
-    col += yellow * ring * 0.10 * step(0.001, uProg);
-
-    float vig = smoothstep(0.7, 1.9, length(p * vec2(0.8, 1.0)));
-    col = mix(col, ink, vig * 0.5);
-
-    gl_FragColor = vec4(col, 1.0);
+    vec3 p = position;
+    float n = sin(p.y * 4.0 + uTime * 1.6) * cos(p.x * 3.0 - uTime * 1.2);
+    p *= 1.0 + 0.04 * sin(uTime * 1.5) + 0.06 * n + uPulse * 0.14;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    float band = exp(-pow((p.y - sin(uTime * 0.8) * 1.1) * 4.5, 2.0));
+    vA = (0.35 + 0.4 * smoothstep(-1.0, 1.0, n) + band * 0.9) * (0.65 + 0.5 * uProg);
+    float depth = clamp((-mv.z - uCam + 1.0) / 2.0, 0.0, 1.0);
+    vA *= 1.0 - 0.6 * depth;
+    gl_PointSize = 0.03 * (0.6 + aRand) * (1.0 + 0.6 * n + band) * uScale / -mv.z;
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
-function FlowField({ pointer, progress }) {
-  const wrapRef = useRef(null);
+const cometVert = /* glsl */ `
+  uniform float uHead, uDir, uK, uSize, uScale;
+  attribute float aAngle;
+  varying float vT;
+  void main() {
+    float TAU = 6.2831853;
+    float d1 = mod(uDir * (uHead - aAngle), TAU);
+    float d2 = mod(uDir * (uHead + 3.14159265 - aAngle), TAU);
+    vT = max(exp(-d1 * uK), exp(-d2 * uK));
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = uSize * (0.55 + vT * 2.2) * uScale / -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const dialVert = /* glsl */ `
+  uniform float uProg, uScale;
+  attribute float aT;
+  varying float vA;
+  void main() {
+    float ang = 1.5707963 - aT * 6.2831853;
+    vec3 p = vec3(cos(ang), sin(ang), 0.0) * 1.42;
+    float lit = step(aT, uProg);
+    float head = exp(-abs(aT - uProg) * 35.0);
+    vA = 0.18 + 0.82 * lit + head;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_PointSize = 0.028 * (1.0 + 0.7 * lit + 2.0 * head) * uScale / -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const fragA = /* glsl */ `
+  varying float vA;
+  ${softPoint}
+  void main() { gl_FragColor = vec4(vec3(1.0), soft() * clamp(vA, 0.0, 1.0)); }
+`;
+
+const fragComet = /* glsl */ `
+  varying float vT;
+  ${softPoint}
+  void main() { gl_FragColor = vec4(vec3(1.0), soft() * (0.06 + vT * 0.94)); }
+`;
+
+/* ------------------------------- geometry ------------------------------- */
+
+function attrGeo(count, attrs) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(attrs.position ?? new Float32Array(count * 3), 3));
+  Object.entries(attrs).forEach(([k, v]) => {
+    if (k !== "position") g.setAttribute(k, new THREE.BufferAttribute(v, 1));
+  });
+  return g;
+}
+
+function sphereGeo(count, radius) {
+  const position = new Float32Array(count * 3);
+  const aRand = new Float32Array(count);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const y = 1 - (i / (count - 1)) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const th = golden * i;
+    position.set([Math.cos(th) * r * radius, y * radius, Math.sin(th) * r * radius], i * 3);
+    aRand[i] = Math.random();
+  }
+  return attrGeo(count, { position, aRand });
+}
+
+function ringGeo(count, radius) {
+  const position = new Float32Array(count * 3);
+  const aAngle = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const r = radius + (Math.random() - 0.5) * 0.07;
+    position.set([Math.cos(a) * r, Math.sin(a) * r, (Math.random() - 0.5) * 0.05], i * 3);
+    aAngle[i] = a;
+  }
+  return attrGeo(count, { position, aAngle });
+}
+
+/* ------------------------------ the 3D scene ------------------------------ */
+
+function CoreScene({ stateRef }) {
+  const hostRef = useRef(null);
 
   useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return undefined;
-
+    const host = hostRef.current;
     let renderer;
     try {
-      renderer = new Renderer({
-        dpr: Math.min(window.devicePixelRatio || 1, 1.5),
-        alpha: false,
-      });
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     } catch {
-      return undefined; // CSS background below is the fallback
+      return undefined;
     }
-    const gl = renderer.gl;
-    if (!gl) return undefined;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(dpr);
+    renderer.domElement.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
+    host.appendChild(renderer.domElement);
 
-    const canvas = gl.canvas;
-    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
-    wrap.appendChild(canvas);
+    const FOV = 45;
+    const tanHalf = Math.tan((FOV * Math.PI) / 360);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 80);
+    const core = new THREE.Group();
+    scene.add(core);
 
-    const program = new Program(gl, {
-      vertex,
-      fragment,
-      uniforms: {
-        uTime: { value: 0 },
-        uProg: { value: 0 },
-        uRes: { value: [1, 1] },
-        uMouse: { value: [0.5, 0.5] },
-      },
+    const shared = {
+      uTime: { value: 0 },
+      uProg: { value: 0 },
+      uPulse: { value: 0 },
+      uScale: { value: 600 },
+      uCam: { value: 7 },
+    };
+    const mat = (vertexShader, fragmentShader, extra = {}) =>
+      new THREE.ShaderMaterial({
+        uniforms: { ...shared, ...extra },
+        vertexShader,
+        fragmentShader,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+    const points = (geo, material) => {
+      const p = new THREE.Points(geo, material);
+      p.frustumCulled = false;
+      return p;
+    };
+
+    // CORE: particle sphere
+    const sphere = points(sphereGeo(3000, 1), mat(coreVert, fragA));
+    core.add(sphere);
+
+    // COMETS: three tilted rings, two comets each
+    const comets = [
+      { r: 1.75, tilt: [1.15, 0.2, 0.3], speed: 1.25, k: 1.5, n: 1100 },
+      { r: 2.15, tilt: [-0.85, 0.5, 0.1], speed: -0.9, k: 1.2, n: 1300 },
+      { r: 2.55, tilt: [0.35, -0.9, 0.6], speed: 0.65, k: 1.0, n: 1500 },
+    ].map(({ r, tilt, speed, k, n }) => {
+      const material = mat(cometVert, fragComet, {
+        uHead: { value: 0 },
+        uDir: { value: Math.sign(speed) },
+        uK: { value: k },
+        uSize: { value: 0.04 },
+      });
+      const p = points(ringGeo(n, r), material);
+      p.rotation.set(...tilt);
+      core.add(p);
+      return { material, speed };
     });
-    const mesh = new Mesh(gl, { geometry: new Triangle(gl), program });
 
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const cur = [0.5, 0.5];
-    let prog = 0;
-    let raf = 0;
-    const start = performance.now() - 8000;
+    // DIAL: progress ring of dots
+    const DIAL_N = 140;
+    const aT = new Float32Array(DIAL_N).map((_, i) => i / DIAL_N);
+    core.add(points(attrGeo(DIAL_N, { aT }), mat(dialVert, fragA)));
 
-    const draw = (now) => {
-      cur[0] += (pointer.current.x - cur[0]) * 0.06;
-      cur[1] += (pointer.current.y - cur[1]) * 0.06;
-      prog += (progress.get() / 100 - prog) * 0.05;
-      const u = program.uniforms;
-      u.uTime.value = (now - start) / 1000;
-      u.uProg.value = prog;
-      u.uMouse.value = [cur[0], cur[1]];
-      renderer.render({ scene: mesh });
-    };
-    const frame = (now) => {
-      draw(now);
-      raf = requestAnimationFrame(frame);
-    };
+    // RAYS: short lines radiating out of the core
+    const RAYS = 140;
+    const rp = new Float32Array(RAYS * 6);
+    for (let i = 0; i < RAYS; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r0 = 1.65 + Math.random() * 0.35;
+      const r1 = r0 + 0.25 + Math.random() ** 2 * 1.0;
+      const z = (Math.random() - 0.5) * 0.3;
+      rp.set([Math.cos(a) * r0, Math.sin(a) * r0, z, Math.cos(a) * r1, Math.sin(a) * r1, z], i * 6);
+    }
+    const rayGeo = new THREE.BufferGeometry();
+    rayGeo.setAttribute("position", new THREE.BufferAttribute(rp, 3));
+    const rays = new THREE.LineSegments(
+      rayGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    core.add(rays);
+
+    // PULSES: expanding rings
+    const waves = [0, 1, 2].map(() => {
+      const m = new THREE.Mesh(
+        new THREE.RingGeometry(0.99, 1, 160),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      core.add(m);
+      return m;
+    });
 
     const resize = () => {
-      const w = wrap.clientWidth || 1;
-      const h = wrap.clientHeight || 1;
-      renderer.setSize(w, h);
-      program.uniforms.uRes.value = [w, h];
-      if (reduce) draw(performance.now());
+      const w = host.clientWidth || 1;
+      const h = host.clientHeight || 1;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      // pull the camera back on tall screens so the rings always fit
+      const z = Math.max(7, 3.2 / (tanHalf * camera.aspect));
+      camera.position.set(0, 0, z);
+      camera.updateProjectionMatrix();
+      shared.uCam.value = z;
+      shared.uScale.value = (h * dpr) / (2 * tanHalf);
     };
     const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
+    ro.observe(host);
     resize();
 
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const cur = { x: 0, y: 0 };
+    const clock = new THREE.Clock();
+    let t = reduce ? 3 : 0;
+    let pulse = 0;
+    let prog = 0;
+    let raf = 0;
+
+    const frame = () => {
+      const dt = reduce ? 0 : Math.min(clock.getDelta(), 0.05);
+      const s = stateRef.current;
+      prog += (s.prog - prog) * 0.05;
+      pulse = Math.max(pulse, s.pulse);
+      s.pulse = 0;
+      pulse *= 0.94;
+
+      t += dt * (1 + prog * 1.2 + pulse * 1.5);
+      shared.uTime.value = t;
+      shared.uProg.value = prog;
+      shared.uPulse.value = pulse;
+
+      cur.x += ((s.y - 0.5) * -0.8 - cur.x) * 0.05;
+      cur.y += ((s.x - 0.5) * 1.0 - cur.y) * 0.05;
+      core.rotation.set(cur.x, cur.y + Math.sin(t * 0.2) * 0.1, 0);
+      sphere.rotation.y = t * 0.3;
+      comets.forEach(({ material, speed }) => {
+        material.uniforms.uHead.value = t * speed;
+      });
+      rays.rotation.z = t * 0.05;
+      rays.scale.setScalar(1 + 0.04 * Math.sin(t * 1.5) + pulse * 0.25);
+      waves.forEach((w, i) => {
+        const ph = (t * 0.28 + i / 3) % 1;
+        w.scale.setScalar(1.2 + ph * 1.6);
+        w.material.opacity = (1 - ph) * (1 - ph) * 0.4 * (0.6 + prog * 0.6);
+      });
+
+      renderer.render(scene, camera);
+      if (!reduce) raf = requestAnimationFrame(frame);
+    };
+    frame();
     if (!reduce) raf = requestAnimationFrame(frame);
 
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      if (canvas.parentNode === wrap) wrap.removeChild(canvas);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      scene.traverse((o) => {
+        o.geometry?.dispose?.();
+        o.material?.dispose?.();
+      });
+      renderer.dispose();
+      if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement);
     };
-  }, [pointer, progress]);
+  }, [stateRef]);
 
-  return <div ref={wrapRef} className="al-field" aria-hidden="true" />;
+  return <div ref={hostRef} className="absolute inset-0" aria-hidden="true" />;
 }
 
-/* ------------------------------ floating notes ------------------------------ */
+/* ---------------------------------- UI ---------------------------------- */
 
-const rand = (i, k) => {
-  const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
-  return x - Math.floor(x);
-};
-
-function FloatingNotes({ count = 16 }) {
-  const notes = useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) => ({
-        id: i,
-        left: rand(i, 1) * 100,
-        size: 14 + rand(i, 2) * 26,
-        dur: 11 + rand(i, 3) * 10,
-        delay: -rand(i, 4) * 20,
-        drift: (rand(i, 5) - 0.5) * 120,
-        spin: (rand(i, 6) - 0.5) * 140,
-        white: rand(i, 7) > 0.7,
-      })),
-    [count],
-  );
-
+function Wordmark() {
   return (
-    <div className="al-notes" aria-hidden="true">
-      {notes.map((n) => (
-        <motion.svg
-          key={n.id}
-          viewBox="0 0 40 46"
-          width={n.size}
-          height={n.size * 1.15}
-          className="al-note"
-          style={{ left: `${n.left}%` }}
-          initial={{ y: "110vh", x: 0, rotate: 0, opacity: 0 }}
-          animate={{
-            y: "-20vh",
-            x: n.drift,
-            rotate: n.spin,
-            opacity: [0, 0.55, 0.55, 0],
-          }}
-          transition={{
-            duration: n.dur,
-            delay: n.delay,
-            repeat: Infinity,
-            ease: "linear",
-          }}
-        >
-          <path d="M2 2 H26 L38 14 V44 H2 Z" fill={n.white ? "#fff" : "#FDC51F"} />
-          <path d="M26 2 L38 14 H26 Z" fill={n.white ? "#FDC51F" : "#fff"} />
-        </motion.svg>
-      ))}
-    </div>
-  );
-}
-
-/* ------------------------------- click burst ------------------------------- */
-
-function Burst({ onDone }) {
-  const sparks = Array.from({ length: 14 }, (_, i) => {
-    const a = (i / 14) * Math.PI * 2 + rand(i, 9);
-    const dist = 110 + rand(i, 10) * 90;
-    return {
-      i,
-      x: Math.cos(a) * dist,
-      y: Math.sin(a) * dist - 30,
-      rot: (rand(i, 11) - 0.5) * 540,
-      size: 10 + rand(i, 12) * 14,
-      white: i % 3 === 0,
-    };
-  });
-  return (
-    <div className="al-burst" aria-hidden="true">
-      {sparks.map((s) => (
-        <motion.svg
-          key={s.i}
-          viewBox="0 0 40 46"
-          width={s.size}
-          height={s.size * 1.15}
-          className="al-spark"
-          initial={{ x: 0, y: 0, scale: 0.4, opacity: 1, rotate: 0 }}
-          animate={{ x: s.x, y: s.y, scale: 1, opacity: 0, rotate: s.rot }}
-          transition={{ duration: 0.9, ease: "easeOut" }}
-          onAnimationComplete={s.i === 0 ? onDone : undefined}
-        >
-          <path d="M2 2 H26 L38 14 V44 H2 Z" fill={s.white ? "#fff" : "#FDC51F"} />
-          <path d="M26 2 L38 14 H26 Z" fill={s.white ? "#FDC51F" : "#fff"} />
-        </motion.svg>
-      ))}
-    </div>
-  );
-}
-
-/* --------------------------------- mascot --------------------------------- */
-
-const STROKE = "#2B1408";
-
-function Mascot({ eyeX, eyeY }) {
-  const hop = {
-    y: [0, 0, -34, 0, 0],
-    scaleX: [1.08, 0.96, 0.97, 1, 1.08],
-    scaleY: [0.9, 1.05, 1.04, 1, 0.9],
-    rotate: [0, 0, -2, 0, 0],
-  };
-  const hopT = {
-    duration: 1.2,
-    times: [0, 0.15, 0.5, 0.85, 1],
-    repeat: Infinity,
-    ease: "easeInOut",
-  };
-
-  return (
-    <svg
-      className="al-mascot"
-      viewBox="0 0 220 250"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
+    <h1
+      className="flex text-[clamp(1.75rem,5vw,2.5rem)] font-bold leading-none tracking-tight"
+      aria-label="Aurevo"
     >
-      <motion.ellipse
-        cx="110"
-        cy="232"
-        rx="58"
-        ry="8"
-        fill="#B33700"
-        animate={{ scale: [1, 1, 0.65, 1, 1], opacity: [0.35, 0.35, 0.18, 0.35, 0.35] }}
-        transition={hopT}
-        style={{ originX: 0.5, originY: 0.5 }}
-      />
-
-      <motion.g animate={hop} transition={hopT} style={{ originX: 0.5, originY: 1 }}>
-        {/* legs */}
-        {[
-          { x: 82, fx: 76, delay: 0 },
-          { x: 138, fx: 144, delay: 0.6 },
-        ].map((l) => (
-          <motion.g
-            key={l.x}
-            animate={{ rotate: [8, -8, 8] }}
-            transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut", delay: l.delay }}
-            style={{ originX: 0.5, originY: 0 }}
-          >
-            <line x1={l.x} y1="196" x2={l.x} y2="218" stroke={STROKE} strokeWidth="7" strokeLinecap="round" />
-            <ellipse cx={l.fx} cy="224" rx="14" ry="7" fill={STROKE} />
-          </motion.g>
-        ))}
-
-        {/* left arm */}
-        <path d="M44 140 Q18 146 14 170" fill="none" stroke={STROKE} strokeWidth="7" strokeLinecap="round" />
-        {/* right arm waves */}
-        <motion.g
-          animate={{ rotate: [-12, 14] }}
-          transition={{ duration: 0.6, repeat: Infinity, repeatType: "reverse", ease: "easeInOut" }}
-          style={{ originX: 0, originY: 1 }}
+      {"Aurevo".split("").map((ch, i) => (
+        <motion.span
+          key={i}
+          aria-hidden="true"
+          className="inline-block cursor-default"
+          initial={{ y: 30, opacity: 0, filter: "blur(8px)" }}
+          animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
+          transition={{ delay: 0.15 + i * 0.07, type: "spring", stiffness: 200, damping: 16 }}
+          whileHover={{ y: -6, scale: 1.12 }}
         >
-          <path d="M176 140 Q204 128 208 100" fill="none" stroke={STROKE} strokeWidth="7" strokeLinecap="round" />
-          <circle cx="208" cy="96" r="8" fill="#FDC51F" stroke={STROKE} strokeWidth="4" />
-        </motion.g>
-
-        {/* body: yellow note with folded corner */}
-        <path d="M40 50 H130 L180 100 V200 H40 Z" fill="#FDC51F" />
-        <path d="M130 50 L180 100 H130 Z" fill="#FFFFFF" />
-        <path d="M130 50 L180 100" stroke="#E9A90C" strokeWidth="2" />
-
-        {/* eyes follow the cursor, and blink */}
-        <motion.g style={{ x: eyeX, y: eyeY }}>
-          <motion.g
-            animate={{ scaleY: [1, 1, 0.1, 1, 1] }}
-            transition={{ duration: 3.6, times: [0, 0.9, 0.95, 0.99, 1], repeat: Infinity }}
-            style={{ originX: 0.5, originY: 0.5 }}
-          >
-            <ellipse cx="82" cy="132" rx="8" ry="11" fill={STROKE} />
-            <ellipse cx="132" cy="132" rx="8" ry="11" fill={STROKE} />
-            <circle cx="85" cy="128" r="3" fill="#fff" />
-            <circle cx="135" cy="128" r="3" fill="#fff" />
-          </motion.g>
-        </motion.g>
-
-        <ellipse cx="66" cy="156" rx="9" ry="6" fill="#FF5200" opacity="0.55" />
-        <ellipse cx="148" cy="156" rx="9" ry="6" fill="#FF5200" opacity="0.55" />
-        <path d="M92 156 Q107 174 122 156" fill="none" stroke={STROKE} strokeWidth="5" strokeLinecap="round" />
-      </motion.g>
-    </svg>
+          {ch}
+        </motion.span>
+      ))}
+    </h1>
   );
 }
 
-/* ---------------------------------- page ---------------------------------- */
+function Status({ message }) {
+  const [i, setI] = useState(0);
 
-export default function Loading({
-  message,
-  messages = DEFAULT_MESSAGES,
-  progress,
-}) {
-  const list = message ? [message] : messages;
-  const done = typeof progress === "number" && progress >= 100;
+  useEffect(() => {
+    if (message) return undefined;
+    const id = setInterval(() => setI((n) => (n + 1) % STATUS.length), 2200);
+    return () => clearInterval(id);
+  }, [message]);
 
-  /* pointer: shared with the shader (0..1) and the mascot (-1..1) */
-  const pointer = useRef({ x: 0.5, y: 0.5 });
-  const px = useMotionValue(0);
-  const py = useMotionValue(0);
-  const eyeX = useSpring(useTransform(px, [-1, 1], [-5, 5]), { stiffness: 140, damping: 16 });
-  const eyeY = useSpring(useTransform(py, [-1, 1], [-4, 4]), { stiffness: 140, damping: 16 });
-  const tilt = useSpring(useTransform(px, [-1, 1], [-8, 8]), { stiffness: 90, damping: 14 });
+  const text = message ?? STATUS[i];
+
+  return (
+    <div className="relative mt-3 h-5 w-[min(80vw,320px)] overflow-hidden text-center text-sm text-white/80">
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={text}
+          className="absolute inset-0 truncate"
+          initial={{ y: 14, opacity: 0, filter: "blur(4px)" }}
+          animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
+          exit={{ y: -14, opacity: 0, filter: "blur(4px)" }}
+          transition={{ duration: 0.3 }}
+        >
+          {text}
+        </motion.span>
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function Percent({ value }) {
+  const pv = useSpring(0, { stiffness: 60, damping: 20 });
+  const label = useTransform(pv, (v) => `${Math.round(v)}`);
+  useEffect(() => pv.set(value), [value, pv]);
+  return (
+    <div className="flex items-start font-light leading-none tracking-tight tabular-nums text-white [text-shadow:0_0_24px_rgba(255,255,255,0.45)]">
+      <motion.span className="text-[clamp(2.5rem,9vw,5rem)]">{label}</motion.span>
+      <span className="mt-[0.35em] text-[clamp(0.9rem,2.4vw,1.4rem)] text-white/70">%</span>
+    </div>
+  );
+}
+
+/* --------------------------------- page --------------------------------- */
+
+export default function AurevoLoadingCore({ progress, message }) {
+  const stateRef = useRef({ prog: 0, pulse: 0, x: 0.5, y: 0.5 });
+  const [sim, setSim] = useState(4);
+
+  // self-running progress: eases toward 94% and waits for the real thing
+  useEffect(() => {
+    if (progress !== undefined) return undefined;
+    const id = setInterval(
+      () => setSim((v) => v + (94 - v) * 0.06 + Math.random() * 0.6),
+      250,
+    );
+    return () => clearInterval(id);
+  }, [progress]);
+
+  const value = Math.max(0, Math.min(100, progress ?? sim));
+  stateRef.current.prog = value / 100;
 
   useEffect(() => {
     const onMove = (e) => {
-      const nx = e.clientX / window.innerWidth;
-      const ny = e.clientY / window.innerHeight;
-      pointer.current = { x: nx, y: 1 - ny };
-      px.set(nx * 2 - 1);
-      py.set(ny * 2 - 1);
+      stateRef.current.x = e.clientX / window.innerWidth;
+      stateRef.current.y = e.clientY / window.innerHeight;
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
-  }, [px, py]);
-
-  /* progress: real if given, otherwise eases toward ~94% */
-  const pv = useMotionValue(4);
-  const sp = useSpring(pv, { stiffness: 60, damping: 20 });
-  const width = useMotionTemplate`${sp}%`;
-  const label = useTransform(sp, (v) => `${Math.round(v)}%`);
-
-  useEffect(() => {
-    if (typeof progress === "number") {
-      pv.set(Math.min(100, Math.max(0, progress)));
-      return undefined;
-    }
-    const id = setInterval(() => {
-      const c = pv.get();
-      pv.set(Math.min(94, c + (94 - c) * 0.07 + 0.3));
-    }, 450);
-    return () => clearInterval(id);
-  }, [progress, pv]);
-
-  /* rotating messages */
-  const [mi, setMi] = useState(0);
-  useEffect(() => {
-    if (list.length < 2 || done) return undefined;
-    const id = setInterval(() => setMi((n) => (n + 1) % list.length), 2400);
-    return () => clearInterval(id);
-  }, [list.length, done]);
-  const shown = done ? "All set!" : list[mi % list.length];
-
-  /* click the mascot */
-  const jump = useAnimationControls();
-  const [bursts, setBursts] = useState([]);
-  const [hint, setHint] = useState(false);
-  const [clicked, setClicked] = useState(false);
-  const burstId = useRef(0);
-
-  const celebrate = () => {
-    const id = ++burstId.current;
-    setBursts((b) => [...b, id]);
-    jump.start({
-      y: [0, -70, 0],
-      rotate: [0, 360, 360],
-      transition: { duration: 0.8, ease: "easeOut" },
-    }).then(() => jump.set({ rotate: 0 }));
-  };
-
-  useEffect(() => {
-    const id = setTimeout(() => setHint(true), 3000);
-    return () => clearTimeout(id);
   }, []);
-
-  useEffect(() => {
-    if (done) celebrate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [done]);
-
-  const letters = "Aurevo".split("");
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="aurevo-loading" role="status" aria-live="polite">
-        <style>{css}</style>
+      <main
+        role="status"
+        aria-live="polite"
+        onPointerDown={() => {
+          stateRef.current.pulse = 1;
+        }}
+        className="relative min-h-dvh overflow-hidden bg-black text-white"
+        style={{ fontFamily: '"Alata", "Segoe UI", system-ui, sans-serif' }}
+      >
+        <style>{`@import url('https://fonts.googleapis.com/css2?family=Alata&display=swap');`}</style>
 
-        <FlowField pointer={pointer} progress={sp} />
-        <div className="al-grain" aria-hidden="true" />
-        <FloatingNotes />
+        {/* spotlight behind the core */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 46%, rgba(255,255,255,0.12), transparent 42%)",
+          }}
+        />
 
-        <div className="al-stage">
-          {/* mascot */}
-          <div className="al-mascot-wrap">
-            <div className="al-glow" aria-hidden="true" />
+        <CoreScene stateRef={stateRef} />
 
-            <motion.div
-              className="al-orbit"
-              aria-hidden="true"
-              animate={{ rotate: 360 }}
-              transition={{ duration: 14, repeat: Infinity, ease: "linear" }}
-            >
-              <svg viewBox="0 0 100 100">
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="48"
-                  fill="none"
-                  stroke="#FDC51F"
-                  strokeOpacity="0.55"
-                  strokeWidth="0.7"
-                  strokeDasharray="1.5 3.5"
-                  strokeLinecap="round"
-                />
-                <circle cx="50" cy="2" r="2.6" fill="#FDC51F" />
-                <circle cx="98" cy="50" r="1.8" fill="#fff" />
-                <circle cx="20" cy="90" r="2.2" fill="#FDC51F" />
-              </svg>
-            </motion.div>
+        {/* soft vignette keeps the edges dark */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.85) 100%)",
+          }}
+        />
 
-            <motion.button
-              type="button"
-              className="al-mascot-btn"
-              aria-label="Make the mascot jump"
-              animate={jump}
-              style={{ rotate: tilt }}
-              whileHover={{ scale: 1.06 }}
-              whileTap={{ scale: 0.92 }}
-              onClick={() => {
-                setClicked(true);
-                celebrate();
-              }}
-            >
-              <Mascot eyeX={eyeX} eyeY={eyeY} />
-            </motion.button>
+        {/* HUD label */}
+        <motion.p
+          className="pointer-events-none absolute inset-x-0 top-[7vh] text-center text-[10px] font-semibold uppercase tracking-[0.4em] text-white/45"
+          animate={{ opacity: [0.35, 0.8, 0.35] }}
+          transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
+        >
+          Initializing intelligence
+        </motion.p>
 
-            {bursts.map((id) => (
-              <Burst key={id} onDone={() => setBursts((b) => b.filter((x) => x !== id))} />
-            ))}
-          </div>
+        {/* percentage in the middle of the core */}
+        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+          <Percent value={value} />
+        </div>
 
-          {/* wordmark */}
-          <h1 className="al-wordmark" aria-label="Aurevo">
-            {letters.map((ch, i) => (
-              <motion.span
-                key={i}
-                aria-hidden="true"
-                className="al-letter"
-                initial={{ y: 70, opacity: 0, rotate: -14 }}
-                animate={{ y: 0, opacity: 1, rotate: 0 }}
-                transition={{ type: "spring", stiffness: 260, damping: 14, delay: 0.3 + i * 0.07 }}
-                whileHover={{ y: -12, rotate: i % 2 ? 7 : -7, scale: 1.15 }}
-              >
-                <motion.span
-                  className="al-letter-inner"
-                  animate={{ y: [0, -8, 0] }}
-                  transition={{
-                    duration: 1.4,
-                    repeat: Infinity,
-                    repeatDelay: 0.5,
-                    delay: 1.4 + i * 0.12,
-                    ease: "easeInOut",
-                  }}
-                >
-                  {ch}
-                </motion.span>
-              </motion.span>
-            ))}
-          </h1>
-
-          {/* progress */}
-          <div className="al-progress">
-            <div
-              className="al-track"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <motion.div className="al-fill" style={{ width }}>
-                <span className="al-shine" />
-              </motion.div>
-            </div>
-
-            <div className="al-meta">
-              <div className="al-message-slot">
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.p
-                    key={shown}
-                    className="al-message"
-                    initial={{ y: 14, opacity: 0, filter: "blur(4px)" }}
-                    animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
-                    exit={{ y: -14, opacity: 0, filter: "blur(4px)" }}
-                    transition={{ duration: 0.3 }}
-                  >
-                    {shown}
-                  </motion.p>
-                </AnimatePresence>
-              </div>
-              <motion.span className="al-percent">{label}</motion.span>
-            </div>
-          </div>
-
-          <div className="al-hint-slot" aria-hidden="true">
-            <AnimatePresence>
-              {hint && !clicked && (
-                <motion.p
-                  className="al-hint"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                >
-                  Psst… give the note a click
-                </motion.p>
-              )}
-            </AnimatePresence>
-          </div>
+        {/* wordmark + status at the bottom */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-[8vh] flex flex-col items-center px-6 text-center">
+          <Wordmark />
+          <Status message={message} />
+          <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.25em] text-white/35">
+            Move to tilt · tap to pulse
+          </p>
         </div>
       </main>
     </MotionConfig>
   );
 }
-
-const css = `
-@import url('https://fonts.googleapis.com/css2?family=Alata&display=swap');
-
-.aurevo-loading {
-  --al-orange: #FF5200;
-  --al-yellow: #FDC51F;
-  --al-ink: #2B1408;
-  position: relative;
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  overflow: hidden;
-  background: var(--al-orange);
-  color: #fff;
-  font-family: "Alata", "Segoe UI", system-ui, -apple-system, sans-serif;
-  box-sizing: border-box;
-}
-.aurevo-loading *, .aurevo-loading *::before, .aurevo-loading *::after { box-sizing: border-box; }
-
-.aurevo-loading .al-field { position: absolute; inset: 0; z-index: 0; }
-.aurevo-loading .al-grain {
-  position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  opacity: 0.18; mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
-
-.aurevo-loading .al-notes { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
-.aurevo-loading .al-note { position: absolute; top: 0; will-change: transform; }
-
-.aurevo-loading .al-stage {
-  position: relative; z-index: 2;
-  display: flex; flex-direction: column; align-items: center; text-align: center;
-  width: 100%; max-width: 460px;
-}
-
-/* mascot */
-.aurevo-loading .al-mascot-wrap {
-  position: relative;
-  width: clamp(170px, 36vw, 250px);
-  display: grid; place-items: center;
-}
-.aurevo-loading .al-glow {
-  position: absolute; width: 190%; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle, rgba(253,197,31,0.55) 0%, rgba(253,197,31,0.18) 38%, transparent 68%);
-  animation: al-pulse 2.4s ease-in-out infinite;
-  pointer-events: none;
-}
-.aurevo-loading .al-orbit { position: absolute; width: 150%; aspect-ratio: 1; pointer-events: none; }
-.aurevo-loading .al-orbit svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.aurevo-loading .al-mascot-btn {
-  position: relative; width: 100%;
-  padding: 0; border: 0; background: none; cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  border-radius: 24px;
-}
-.aurevo-loading .al-mascot-btn:focus-visible { outline: 3px solid #fff; outline-offset: 6px; }
-.aurevo-loading .al-mascot { width: 100%; height: auto; display: block; overflow: visible; }
-
-.aurevo-loading .al-burst { position: absolute; left: 50%; top: 45%; width: 0; height: 0; pointer-events: none; z-index: 3; }
-.aurevo-loading .al-spark { position: absolute; left: -10px; top: -10px; }
-
-/* wordmark */
-.aurevo-loading .al-wordmark {
-  display: flex; justify-content: center;
-  margin: 22px 0 0;
-  font-size: clamp(2.75rem, 9vw, 4.5rem);
-  font-weight: 700; letter-spacing: -0.02em; line-height: 1;
-}
-.aurevo-loading .al-letter {
-  display: inline-block; cursor: default;
-  text-shadow: 0 4px 0 var(--al-ink), 0 10px 22px rgba(43,20,8,0.35);
-}
-.aurevo-loading .al-letter-inner { display: inline-block; }
-.aurevo-loading .al-letter:hover { color: var(--al-yellow); }
-
-/* progress */
-.aurevo-loading .al-progress { width: min(360px, 82vw); margin-top: 26px; }
-.aurevo-loading .al-track {
-  height: 18px; border-radius: 999px; overflow: hidden;
-  background: rgba(43,20,8,0.4);
-  border: 3px solid var(--al-ink);
-  box-shadow: 0 6px 0 rgba(43,20,8,0.45);
-}
-.aurevo-loading .al-fill {
-  position: relative; height: 100%; border-radius: 999px;
-  background: var(--al-yellow);
-  background-image: repeating-linear-gradient(-45deg, rgba(255,255,255,0.32) 0 10px, transparent 10px 20px);
-  background-size: 28px 28px;
-  animation: al-stripes 0.8s linear infinite;
-  min-width: 14px;
-}
-.aurevo-loading .al-shine {
-  position: absolute; left: 6px; right: 6px; top: 2px; height: 4px;
-  border-radius: 999px; background: rgba(255,255,255,0.65);
-}
-.aurevo-loading .al-meta {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  margin-top: 16px;
-}
-.aurevo-loading .al-message-slot { min-height: 1.6em; display: flex; align-items: center; }
-.aurevo-loading .al-message { margin: 0; font-size: 1.05rem; font-weight: 600; text-align: left; text-shadow: 0 2px 0 rgba(43,20,8,0.35); }
-.aurevo-loading .al-percent {
-  font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums;
-  color: var(--al-ink); background: var(--al-yellow);
-  padding: 2px 12px; border-radius: 999px;
-}
-
-.aurevo-loading .al-hint-slot { height: 28px; margin-top: 14px; }
-.aurevo-loading .al-hint { margin: 0; font-size: 0.9rem; opacity: 0.9; text-shadow: 0 2px 0 rgba(43,20,8,0.35); }
-
-@keyframes al-pulse {
-  0%, 100% { transform: scale(0.92); opacity: 0.8; }
-  50%      { transform: scale(1.06); opacity: 1; }
-}
-@keyframes al-stripes { to { background-position: 28px 0; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .aurevo-loading .al-glow,
-  .aurevo-loading .al-fill { animation: none; }
-}
-`;

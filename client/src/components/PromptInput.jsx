@@ -31,20 +31,6 @@ import {
   XIcon,
 } from "lucide-react";
 
-/**
- * PromptInput v3 (black & white)
- *   npm i framer-motion ogl lucide-react
- *
- * What changed in v3
- * - Idea chips are now SOLID, high-contrast pills with lucide icons, a halo
- *   that clears the background dots, a light sweep + color flip on hover,
- *   a gentle idle float, and a "Not sure where to start?" nudge for new users.
- * - The whole component sits on its own layer (relative z-10) so the page's
- *   halftone dots can never draw over it.
- *
- * Props (unchanged): onSubmit(text, file), loading, placeholder, large,
- * autoFocus, variant ("default" | "glass"), suggestions, onMicClick
- */
 
 const IDEAS = [
   "A landing page for my coffee shop",
@@ -626,7 +612,8 @@ function MarqueeRow({ items, reverse = false, seconds = 40, onPick }) {
       ))}
     </div>
   );
-  const fade = "linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent)";
+  const fade =
+    "linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent)";
   return (
     <div
       className="overflow-hidden py-4"
