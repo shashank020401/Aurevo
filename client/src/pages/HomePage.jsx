@@ -10,200 +10,56 @@ import {
   useSpring,
   useTransform,
 } from "framer-motion";
-import { Renderer, Program, Mesh, Triangle } from "ogl";
 import { useNavigate } from "react-router-dom";
-import {
-  ArrowRightIcon,
-  ClockIcon,
-  SparklesIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { ArrowRightIcon, ClockIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import moment from "moment";
 import { useAppContext } from "../context/AppContext";
 import PromptInput from "../components/PromptInput";
 import { homeTags } from "../assets/assets";
 
 /**
- * Aurevo – animated HomePage (black & white)
- *   npm i framer-motion ogl lucide-react moment
+ * Aurevo – HomePage v3 (black & white, 3D)
+ *   npm i framer-motion lucide-react moment
  *
- * - OGL: full-screen halftone dot field that flows, bends around the cursor
- *   and sends a ripple out wherever you click
- * - Framer Motion: char-by-char hero headline (every letter reacts to hover),
- *   floating wireframe cards with 3D tilt, mouse parallax, animated nav,
- *   hover-everything tags and project rows
+ * All data logic is unchanged (projects, generate, delete, navigate, logout).
+ *
+ * New in v3
+ * - A glowing 3D grid floor rushes toward you at the bottom of the page.
+ * - The floating cards live in one real 3D scene: the whole scene rotates
+ *   with the cursor, and each card sits at its own depth (plus a spinning
+ *   wireframe cube), so they truly shift against each other.
+ * - The headline is extruded 3D lettering whose depth leans toward the
+ *   cursor; the block tilts with the mouse and every letter still springs.
+ * - The prompt box sits in a slab with a rotating light beam around it.
+ * - The tag rows lie on a tilted plane, as 3D keys.
+ * - Projects are a grid of tilting cards with a glare that follows the cursor.
+ * The halftone dot field has been removed. Kept from v2: animated nav.
  */
 
-/* ------------------------------ OGL background ------------------------------ */
+/* ------------------------------ 3D grid floor ------------------------------ */
 
-const vertex = /* glsl */ `
-  attribute vec2 position;
-  attribute vec2 uv;
-  varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = vec4(position, 0.0, 1.0); }
-`;
-
-const fragment = /* glsl */ `
-  precision highp float;
-  uniform float uTime;
-  uniform vec2 uRes;
-  uniform vec2 uMouse;
-  uniform vec3 uRipple;
-  varying vec2 vUv;
-
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-  }
-  float fbm(vec2 p) {
-    float v = 0.0, a = 0.5;
-    for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
-    return v;
-  }
-
-  void main() {
-    float asp = uRes.x / uRes.y;
-    vec2 p = (vUv - 0.5) * vec2(asp, 1.0) * 2.0;
-    vec2 m = (uMouse - 0.5) * vec2(asp, 1.0) * 2.0;
-    float t = uTime * 0.1;
-
-    float d = length(p - m);
-
-    // click ripple
-    vec2 rc = (uRipple.xy - 0.5) * vec2(asp, 1.0) * 2.0;
-    float age = uTime - uRipple.z;
-    float ring = exp(-pow((length(p - rc) - age * 1.6) * 7.0, 2.0)) * exp(-age * 1.1);
-
-    // the cursor pushes the grid away
-    vec2 q = p + normalize(p - m + 1e-4) * 0.10 * exp(-d * d * 4.0);
-
-    // halftone dots: each cell reads a flowing noise field
-    float density = 30.0;
-    vec2 g = q * density;
-    vec2 cell = fract(g) - 0.5;
-    vec2 id = floor(g);
-    float n = fbm(id / density * 1.6 + vec2(t, -t * 0.7));
-
-    float glow = exp(-d * d * 5.0);
-    float r = clamp(0.06 + 0.34 * pow(n, 1.8) + 0.28 * glow + 0.45 * ring, 0.0, 0.62);
-    float dotv = 1.0 - smoothstep(r - 0.07, r, length(cell));
-    float bright = clamp(0.25 + 0.75 * n + 0.6 * glow + ring, 0.0, 1.0);
-
-    float a = dotv * bright;
-    gl_FragColor = vec4(vec3(a), a);                       // premultiplied white
-  }
-`;
-
-function HeroShader() {
-  const wrapRef = useRef(null);
-
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap) return undefined;
-
-    let renderer;
-    try {
-      renderer = new Renderer({
-        dpr: Math.min(window.devicePixelRatio || 1, 1.5),
-        alpha: true,
-        premultipliedAlpha: true,
-      });
-    } catch {
-      return undefined;
-    }
-    const gl = renderer.gl;
-    if (!gl) return undefined;
-
-    const canvas = gl.canvas;
-    canvas.style.cssText =
-      "position:absolute;inset:0;opacity:0;transition:opacity 1.2s ease";
-    wrap.appendChild(canvas);
-
-    const program = new Program(gl, {
-      vertex,
-      fragment,
-      uniforms: {
-        uTime: { value: 0 },
-        uRes: { value: [1, 1] },
-        uMouse: { value: [0.5, 0.5] },
-        uRipple: { value: [0.5, 0.55, 0.4] }, // a welcome ripple from the middle
-      },
-    });
-    const mesh = new Mesh(gl, { geometry: new Triangle(gl), program });
-
-    const resize = () => {
-      const w = wrap.clientWidth || 1;
-      const h = wrap.clientHeight || 1;
-      renderer.setSize(w, h);
-      program.uniforms.uRes.value = [w, h];
-    };
-    const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
-    resize();
-
-    const host = wrap.parentElement;
-    const target = [0.5, 0.5];
-    const cur = [0.5, 0.5];
-    const start = performance.now();
-    const toUv = (e) => {
-      const r = wrap.getBoundingClientRect();
-      return [
-        (e.clientX - r.left) / r.width,
-        1 - (e.clientY - r.top) / r.height,
-      ];
-    };
-    const onMove = (e) => {
-      const [x, y] = toUv(e);
-      target[0] = x;
-      target[1] = y;
-    };
-    const onDown = (e) => {
-      const [x, y] = toUv(e);
-      program.uniforms.uRipple.value = [
-        x,
-        y,
-        (performance.now() - start) / 1000,
-      ];
-    };
-    host.addEventListener("pointermove", onMove);
-    host.addEventListener("pointerdown", onDown);
-
-    const reduce = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    let raf = 0;
-    const frame = (now) => {
-      cur[0] += (target[0] - cur[0]) * 0.07;
-      cur[1] += (target[1] - cur[1]) * 0.07;
-      program.uniforms.uMouse.value = [cur[0], cur[1]];
-      program.uniforms.uTime.value = (now - start) / 1000 + (reduce ? 20 : 0);
-      renderer.render({ scene: mesh });
-      if (!reduce) raf = requestAnimationFrame(frame);
-    };
-    raf = requestAnimationFrame(frame);
-    requestAnimationFrame(() => {
-      canvas.style.opacity = "1";
-    });
-
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      host.removeEventListener("pointermove", onMove);
-      host.removeEventListener("pointerdown", onDown);
-      if (canvas.parentNode === wrap) wrap.removeChild(canvas);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-    };
-  }, []);
-
+function GridFloor() {
   return (
     <div
-      ref={wrapRef}
-      className="pointer-events-none absolute inset-0 z-0"
       aria-hidden="true"
-    />
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[50%] overflow-hidden"
+      style={{
+        perspective: 420,
+        WebkitMaskImage: "linear-gradient(to top, #000 15%, transparent 95%)",
+        maskImage: "linear-gradient(to top, #000 15%, transparent 95%)",
+      }}
+    >
+      <div
+        className="hp-floor absolute -inset-x-[60%] bottom-[-12%] h-[220%]"
+        style={{
+          transform: "rotateX(68deg)",
+          transformOrigin: "50% 100%",
+          backgroundImage:
+            "linear-gradient(rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.28) 1px, transparent 1px)",
+          backgroundSize: "56px 56px",
+        }}
+      />
+    </div>
   );
 }
 
@@ -215,12 +71,7 @@ const stagger = (delay = 0, gap = 0.05) => ({
 });
 const fadeBlur = {
   hidden: { opacity: 0, y: 16, filter: "blur(10px)" },
-  show: {
-    opacity: 1,
-    y: 0,
-    filter: "blur(0px)",
-    transition: { duration: 0.7, ease: "easeOut" },
-  },
+  show: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.7, ease: "easeOut" } },
 };
 const charV = {
   hidden: { opacity: 0, y: 40, filter: "blur(12px)" },
@@ -230,6 +81,20 @@ const charV = {
     filter: "blur(0px)",
     transition: { type: "spring", damping: 16, stiffness: 120 },
   },
+};
+
+const KEY_SHADOW = "0 3px 0 0 #3f3f46";
+
+/** extruded lettering: the depth leans away from the cursor, so the text faces it */
+const EXTRUDE = ["#e4e4e7", "#c4c4cb", "#a1a1aa", "#71717a", "#52525b", "#3f3f46", "#27272a"];
+const buildShadow = (x, y) => {
+  const dx = -x * 5;
+  const dy = 2 - y * 3;
+  const layers = EXTRUDE.map(
+    (c, i) => `${(dx * (i + 1)).toFixed(1)}px ${(dy * (i + 1)).toFixed(1)}px 0 ${c}`,
+  );
+  layers.push("0 18px 40px rgba(255,255,255,0.18)");
+  return layers.join(", ");
 };
 
 /** every letter springs up when you hover it */
@@ -268,15 +133,16 @@ function Count({ to }) {
   return <motion.span>{rounded}</motion.span>;
 }
 
-/** outline button that fills white from the left on hover */
+/** outline key that fills white from the left on hover */
 function FillButton({ onClick, children }) {
   return (
     <motion.button
       onClick={onClick}
       initial="rest"
       whileHover="hover"
-      whileTap={{ scale: 0.94 }}
-      className="relative cursor-pointer overflow-hidden rounded-md border border-white/20 bg-transparent px-3 py-1.5 text-xs"
+      whileTap={{ y: 2, boxShadow: "0 0 0 0 #3f3f46" }}
+      style={{ boxShadow: KEY_SHADOW }}
+      className="relative cursor-pointer overflow-hidden rounded-md border border-white/25 bg-black/60 px-3 py-1.5 text-xs"
     >
       <motion.span
         className="absolute inset-0 origin-left bg-white"
@@ -294,26 +160,26 @@ function FillButton({ onClick, children }) {
   );
 }
 
-/* ---------------------------- floating wireframes ---------------------------- */
+/* ----------------------------- 3D floating scene ----------------------------- */
 
-function FloatCard({
-  mx,
-  my,
-  depth,
-  tilt = 0,
-  delay = 0,
-  className = "",
-  children,
-}) {
-  const x = useTransform(mx, [-0.5, 0.5], [-depth, depth]);
-  const y = useTransform(my, [-0.5, 0.5], [-depth, depth]);
+const FACES = [
+  "rotateY(0deg)",
+  "rotateY(90deg)",
+  "rotateY(180deg)",
+  "rotateY(-90deg)",
+  "rotateX(90deg)",
+  "rotateX(-90deg)",
+];
+
+/** a card at its own depth (z) inside the rotating scene, with its own hover tilt */
+function DepthCard({ z, tilt = 0, delay = 0, className = "", children }) {
   const rx = useSpring(useMotionValue(0), { stiffness: 200, damping: 18 });
   const ry = useSpring(useMotionValue(0), { stiffness: 200, damping: 18 });
 
   const onMove = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
-    ry.set(((e.clientX - r.left) / r.width - 0.5) * 24);
-    rx.set(-((e.clientY - r.top) / r.height - 0.5) * 24);
+    ry.set(((e.clientX - r.left) / r.width - 0.5) * 26);
+    rx.set(-((e.clientY - r.top) / r.height - 0.5) * 26);
   };
   const onLeave = () => {
     rx.set(0);
@@ -322,31 +188,22 @@ function FloatCard({
 
   return (
     <motion.div
-      style={{ x, y }}
-      className={`absolute z-[1] hidden xl:block ${className}`}
-      initial={{ opacity: 0, scale: 0.8 }}
+      style={{ z, transformStyle: "preserve-3d" }}
+      className={`pointer-events-auto absolute ${className}`}
+      initial={{ opacity: 0, scale: 0.7 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ delay: 1.2 + delay, duration: 0.8 }}
     >
       <motion.div
         animate={{ y: [0, -12, 0] }}
-        transition={{
-          duration: 6 + delay * 2,
-          repeat: Infinity,
-          ease: "easeInOut",
-        }}
+        transition={{ duration: 6 + delay * 2, repeat: Infinity, ease: "easeInOut" }}
       >
         <motion.div
           onMouseMove={onMove}
           onMouseLeave={onLeave}
-          style={{
-            rotateX: rx,
-            rotateY: ry,
-            rotateZ: tilt,
-            transformPerspective: 900,
-          }}
+          style={{ rotateX: rx, rotateY: ry, rotateZ: tilt, transformPerspective: 900 }}
           whileHover={{ scale: 1.07 }}
-          className="group relative overflow-hidden rounded-2xl border border-white/20 bg-white/[0.06] shadow-[0_20px_60px_-20px_rgba(255,255,255,0.25)] backdrop-blur-md transition-colors duration-300 hover:border-white/50 hover:bg-white/[0.12]"
+          className="group relative overflow-hidden rounded-2xl border border-white/20 bg-white/[0.06] shadow-[0_20px_60px_-20px_rgba(255,255,255,0.25),0_6px_0_0_#27272a] backdrop-blur-md transition-colors duration-300 hover:border-white/60 hover:bg-white/[0.12]"
         >
           {children}
         </motion.div>
@@ -376,10 +233,7 @@ function BrowserWire() {
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
         {[0, 1, 2].map((i) => (
-          <div
-            key={i}
-            className="h-10 rounded-md bg-white/10 transition-colors group-hover:bg-white/25"
-          />
+          <div key={i} className="h-10 rounded-md bg-white/10 transition-colors group-hover:bg-white/25" />
         ))}
       </div>
     </div>
@@ -392,16 +246,12 @@ function DashWire() {
     <div className="w-52 p-3">
       <div className="flex items-end justify-between">
         <div>
-          <p className="text-[10px] uppercase tracking-widest text-white/50">
-            Visitors
-          </p>
+          <p className="text-[10px] uppercase tracking-widest text-white/50">Visitors</p>
           <p className="text-2xl font-semibold text-white">
             <Count to={12480} />
           </p>
         </div>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-black">
-          +24%
-        </span>
+        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-black">+24%</span>
       </div>
       <div className="mt-3 flex h-16 items-end gap-1.5">
         {bars.map((h, i) => (
@@ -410,12 +260,7 @@ function DashWire() {
             className="w-full origin-bottom rounded-sm bg-white/60 transition-colors group-hover:bg-white"
             style={{ height: `${h * 100}%` }}
             animate={{ scaleY: [0.35, 1, 0.55, 0.9, 0.35] }}
-            transition={{
-              duration: 4,
-              repeat: Infinity,
-              delay: i * 0.2,
-              ease: "easeInOut",
-            }}
+            transition={{ duration: 4, repeat: Infinity, delay: i * 0.2, ease: "easeInOut" }}
           />
         ))}
       </div>
@@ -439,6 +284,107 @@ function LivePill() {
   );
 }
 
+/** free-standing spinning wireframe cube with a solid core */
+function CubeWire({ z, className = "" }) {
+  const S = 84;
+  return (
+    <motion.div
+      aria-hidden="true"
+      style={{ z, transformStyle: "preserve-3d", width: S, height: S }}
+      className={`absolute ${className}`}
+      initial={{ opacity: 0, scale: 0.4 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ delay: 1.8, duration: 0.9 }}
+    >
+      <div className="relative size-full" style={{ perspective: 700 }}>
+        <motion.div
+          className="relative size-full"
+          style={{ transformStyle: "preserve-3d" }}
+          animate={{ rotateY: 360, rotateX: [-25, 25, -25] }}
+          transition={{
+            rotateY: { duration: 12, repeat: Infinity, ease: "linear" },
+            rotateX: { duration: 7, repeat: Infinity, ease: "easeInOut" },
+          }}
+        >
+          {FACES.map((t) => (
+            <div
+              key={t}
+              className="absolute inset-0 border border-white/60 bg-white/[0.06]"
+              style={{ transform: `${t} translateZ(${S / 2}px)` }}
+            />
+          ))}
+          <div
+            className="absolute left-1/2 top-1/2 -ml-[14px] -mt-[14px] size-[28px]"
+            style={{ transformStyle: "preserve-3d" }}
+          >
+            {FACES.map((t) => (
+              <div
+                key={t}
+                className="absolute inset-0 bg-white"
+                style={{ transform: `${t} translateZ(14px)`, boxShadow: "0 0 20px rgba(255,255,255,0.5)" }}
+              />
+            ))}
+          </div>
+        </motion.div>
+      </div>
+    </motion.div>
+  );
+}
+
+/** the whole scene rotates with the cursor and lags behind on scroll */
+function Scene({ mx, my, scrollY }) {
+  const rotY = useTransform(mx, [-0.5, 0.5], [-11, 11]);
+  const rotX = useTransform(my, [-0.5, 0.5], [8, -8]);
+  const y = useTransform(scrollY, [0, 800], [0, 140]);
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-[1] hidden xl:block"
+      style={{ perspective: 1400, perspectiveOrigin: "50% 320px" }}
+    >
+      <motion.div
+        className="absolute inset-0"
+        style={{ rotateX: rotX, rotateY: rotY, y, transformStyle: "preserve-3d" }}
+      >
+        <DepthCard z={140} tilt={-6} className="left-[4%] top-[110px]">
+          <BrowserWire />
+        </DepthCard>
+        <DepthCard z={-90} tilt={5} delay={0.3} className="right-[4%] top-[210px]">
+          <DashWire />
+        </DepthCard>
+        <DepthCard z={210} tilt={4} delay={0.6} className="left-[11%] top-[430px]">
+          <LivePill />
+        </DepthCard>
+        <CubeWire z={90} className="right-[11%] top-[520px]" />
+      </motion.div>
+    </div>
+  );
+}
+
+/* ------------------------------- prompt frame ------------------------------- */
+
+/** slab with a light beam running around its edge */
+function BeamFrame({ children }) {
+  return (
+    <div className="relative overflow-hidden rounded-2xl bg-white/15 p-px shadow-[0_8px_0_0_#18181b,0_30px_70px_-25px_rgba(255,255,255,0.3)]">
+      <motion.span
+        aria-hidden="true"
+        className="pointer-events-none absolute aspect-square w-[300%]"
+        style={{
+          left: "50%",
+          top: "50%",
+          x: "-50%",
+          y: "-50%",
+          background:
+            "conic-gradient(from 0deg, transparent 0%, transparent 62%, rgba(255,255,255,0.95) 90%, transparent 100%)",
+        }}
+        animate={{ rotate: 360 }}
+        transition={{ duration: 6, repeat: Infinity, ease: "linear" }}
+      />
+      <div className="relative rounded-[15px] bg-black/75 backdrop-blur-xl">{children}</div>
+    </div>
+  );
+}
+
 /* ----------------------------- hero marquee row ----------------------------- */
 
 function MarqueeRow({ tags, reverse, onPick, disabled }) {
@@ -446,12 +392,10 @@ function MarqueeRow({ tags, reverse, onPick, disabled }) {
   const full = [...base, ...base];
   return (
     <div
-      className="hp-marq w-full overflow-hidden py-1"
+      className="hp-marq w-full overflow-hidden py-1.5"
       style={{
-        WebkitMaskImage:
-          "linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent)",
-        maskImage:
-          "linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent)",
+        WebkitMaskImage: "linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent)",
+        maskImage: "linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent)",
       }}
     >
       <div className={`hp-track${reverse ? " rev" : ""}`}>
@@ -461,9 +405,10 @@ function MarqueeRow({ tags, reverse, onPick, disabled }) {
             onClick={() => onPick(tag)}
             disabled={disabled}
             whileHover={{ y: -4, scale: 1.07 }}
-            whileTap={{ scale: 0.94 }}
+            whileTap={{ y: 2, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 400, damping: 16 }}
-            className="mr-3 shrink-0 cursor-pointer rounded-full border border-white/25 bg-white/10 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-200 hover:border-white hover:bg-white hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ boxShadow: KEY_SHADOW }}
+            className="mr-3 shrink-0 cursor-pointer rounded-full border border-white/25 bg-black/50 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-200 hover:border-white hover:bg-white hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
           >
             {tag}
           </motion.button>
@@ -473,67 +418,74 @@ function MarqueeRow({ tags, reverse, onPick, disabled }) {
   );
 }
 
-/* ------------------------------- project row ------------------------------- */
+/* ------------------------------- project card ------------------------------- */
 
-const ProjectRow = forwardRef(function ProjectRow(
-  { p, index, onOpen, onDelete },
-  ref,
-) {
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const bg = useMotionTemplate`radial-gradient(220px circle at ${x}px ${y}px, rgba(255,255,255,0.14), transparent 70%)`;
+const ProjectCard = forwardRef(function ProjectCard({ p, index, onOpen, onDelete }, ref) {
+  const rx = useMotionValue(0);
+  const ry = useMotionValue(0);
+  const gx = useMotionValue(50);
+  const gy = useMotionValue(50);
+  const srx = useSpring(rx, { stiffness: 260, damping: 20 });
+  const sry = useSpring(ry, { stiffness: 260, damping: 20 });
+  const glare = useMotionTemplate`radial-gradient(240px circle at ${gx}% ${gy}%, rgba(255,255,255,0.18), transparent 65%)`;
+
+  const onMove = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width;
+    const py = (e.clientY - r.top) / r.height;
+    ry.set((px - 0.5) * 14);
+    rx.set(-(py - 0.5) * 14);
+    gx.set(px * 100);
+    gy.set(py * 100);
+  };
+  const onLeave = () => {
+    rx.set(0);
+    ry.set(0);
+    gx.set(50);
+    gy.set(50);
+  };
 
   return (
     <motion.div
       ref={ref}
       layout
-      initial={{ opacity: 0, y: 22 }}
+      role="button"
+      tabIndex={0}
+      aria-label={`Open ${p.name}`}
+      initial={{ opacity: 0, y: 26, rotateX: -35 }}
       animate={{
         opacity: 1,
         y: 0,
-        transition: {
-          delay: Math.min(index * 0.06, 0.5),
-          type: "spring",
-          stiffness: 260,
-          damping: 26,
-        },
+        rotateX: 0,
+        transition: { delay: Math.min(index * 0.06, 0.5), type: "spring", stiffness: 200, damping: 22 },
       }}
-      exit={{ opacity: 0, x: -40, scale: 0.95 }}
-      whileHover={{ x: 6 }}
+      exit={{ opacity: 0, scale: 0.9, rotateX: 25 }}
+      whileHover={{ scale: 1.03, z: 30 }}
       whileTap={{ scale: 0.985 }}
-      onMouseMove={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        x.set(e.clientX - r.left);
-        y.set(e.clientY - r.top);
-      }}
+      onMouseMove={onMove}
+      onMouseLeave={onLeave}
       onClick={onOpen}
-      className="group relative flex cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-lg border border-white/10 bg-white/5 px-4 py-3 backdrop-blur-md transition-colors hover:border-white/30 hover:bg-white/10"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      style={{ rotateX: srx, rotateY: sry, transformPerspective: 900 }}
+      className="group relative flex cursor-pointer flex-col justify-between gap-6 overflow-hidden rounded-2xl border border-white/15 bg-white/[0.06] p-4 shadow-[0_6px_0_0_#18181b] backdrop-blur-md transition-[border-color,box-shadow,background-color] duration-300 hover:border-white/60 hover:bg-white/[0.1] hover:shadow-[0_6px_0_0_#3f3f46,0_25px_60px_-20px_rgba(255,255,255,0.3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
     >
       <motion.div
+        aria-hidden="true"
         className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: bg }}
+        style={{ background: glare }}
       />
 
-      <div className="relative flex min-w-0 flex-1 items-center gap-3">
-        <span className="grid size-9 shrink-0 place-items-center rounded-md border border-white/15 bg-white/10 text-sm font-semibold transition-colors duration-200 group-hover:bg-white group-hover:text-black">
+      <div className="relative flex items-start justify-between">
+        <span className="grid size-10 place-items-center rounded-xl border border-white bg-white text-base font-bold text-black shadow-[0_3px_0_0_#a1a1aa] transition-transform duration-200 group-hover:-translate-y-0.5">
           {p.name?.[0]?.toUpperCase() ?? "P"}
         </span>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-white">{p.name}</p>
-          <div className="mt-0.5 flex items-center gap-3">
-            <span className="flex items-center gap-1 text-xs text-zinc-300">
-              <ClockIcon size={12} />
-              {moment(p.updatedAt || p.createdAt).fromNow()}
-            </span>
-            <span className="text-xs font-medium text-white/60">
-              v{p.version}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="relative flex items-center gap-2">
         <motion.button
+          type="button"
           aria-label="Delete project"
           whileHover={{ scale: 1.2, rotate: -10 }}
           whileTap={{ scale: 0.85 }}
@@ -541,13 +493,28 @@ const ProjectRow = forwardRef(function ProjectRow(
             e.stopPropagation();
             onDelete();
           }}
-          className="cursor-pointer rounded-md p-1.5 text-zinc-200 opacity-0 transition-[opacity,background-color,color] hover:bg-white hover:text-black focus-visible:opacity-100 group-hover:opacity-100"
+          className="cursor-pointer rounded-lg border border-white/15 bg-black/40 p-1.5 text-zinc-200 opacity-0 transition-[opacity,background-color,color] hover:bg-white hover:text-black focus-visible:opacity-100 group-hover:opacity-100"
         >
           <Trash2Icon size={14} />
         </motion.button>
+      </div>
+
+      <div className="relative flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-white">{p.name}</p>
+          <div className="mt-1 flex items-center gap-2.5">
+            <span className="flex items-center gap-1 text-xs text-zinc-300">
+              <ClockIcon size={12} />
+              {moment(p.updatedAt || p.createdAt).fromNow()}
+            </span>
+            <span className="rounded-full border border-white/25 px-1.5 text-[10px] font-semibold text-white/70">
+              v{p.version}
+            </span>
+          </div>
+        </div>
         <ArrowRightIcon
-          size={14}
-          className="text-zinc-300 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-white"
+          size={15}
+          className="shrink-0 text-zinc-300 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-white"
         />
       </div>
     </motion.div>
@@ -575,22 +542,19 @@ const HomePage = () => {
 
   const scrollRef = useRef(null);
   const { scrollY } = useScroll({ container: scrollRef });
-  const navBg = useTransform(
-    scrollY,
-    [0, 80],
-    ["rgba(0,0,0,0)", "rgba(0,0,0,0.55)"],
-  );
+  const navBg = useTransform(scrollY, [0, 80], ["rgba(0,0,0,0)", "rgba(0,0,0,0.55)"]);
   const navBlur = useTransform(scrollY, [0, 80], ["blur(0px)", "blur(14px)"]);
-  const navLine = useTransform(
-    scrollY,
-    [0, 80],
-    ["rgba(255,255,255,0)", "rgba(255,255,255,0.12)"],
-  );
+  const navLine = useTransform(scrollY, [0, 80], ["rgba(255,255,255,0)", "rgba(255,255,255,0.12)"]);
 
   const mxRaw = useMotionValue(0);
   const myRaw = useMotionValue(0);
   const mx = useSpring(mxRaw, { stiffness: 60, damping: 16 });
   const my = useSpring(myRaw, { stiffness: 60, damping: 16 });
+
+  // headline: whole block tilts with the cursor, extrusion leans toward it
+  const titleRotY = useTransform(mx, [-0.5, 0.5], [-6, 6]);
+  const titleRotX = useTransform(my, [-0.5, 0.5], [5, -5]);
+  const titleShadow = useTransform([mx, my], ([x, y]) => buildShadow(x, y));
 
   const onMouseMove = (e) => {
     mxRaw.set(e.clientX / window.innerWidth - 0.5);
@@ -601,24 +565,23 @@ const HomePage = () => {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div
-        onMouseMove={onMouseMove}
-        className="relative h-screen overflow-hidden bg-black font-sans text-white"
-      >
+      <div onMouseMove={onMouseMove} className="relative h-screen overflow-hidden bg-black font-sans text-white">
         <style>{`
           @keyframes hp-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+          @keyframes hp-floor { from { background-position: 0 0, 0 0; } to { background-position: 0 56px, 0 56px; } }
           .hp-track { display: flex; width: max-content; animation: hp-marquee 45s linear infinite; }
           .hp-track.rev { animation-direction: reverse; }
           .hp-marq:hover .hp-track { animation-play-state: paused; }
-          @media (prefers-reduced-motion: reduce) { .hp-track { animation: none; } }
+          .hp-floor { animation: hp-floor 2.4s linear infinite; }
+          @media (prefers-reduced-motion: reduce) { .hp-track, .hp-floor { animation: none; } }
         `}</style>
 
-        {/* backgrounds: grayscale image fallback -> OGL dots -> readability gradients */}
+        {/* backgrounds: grayscale image -> 3D grid floor -> readability gradients */}
         <div
           className="absolute inset-0 bg-[url('/bg-img.png')] bg-cover bg-center bg-no-repeat opacity-30 grayscale"
           aria-hidden="true"
         />
-        <HeroShader />
+        <GridFloor />
         <div
           className="pointer-events-none absolute inset-0 z-[1]"
           style={{
@@ -651,12 +614,9 @@ const HomePage = () => {
               transition={{ type: "spring", stiffness: 300, damping: 14 }}
             />
             <div className="flex items-center gap-4 text-sm font-medium text-zinc-300">
-              <motion.div
-                className="flex cursor-default items-center gap-2"
-                whileHover={{ scale: 1.05 }}
-              >
+              <motion.div className="flex cursor-default items-center gap-2" whileHover={{ scale: 1.05 }}>
                 {initial && (
-                  <span className="grid size-7 place-items-center rounded-full bg-white text-xs font-bold text-black">
+                  <span className="grid size-7 place-items-center rounded-full bg-white text-xs font-bold text-black shadow-[0_2px_0_0_#a1a1aa]">
                     {initial}
                   </span>
                 )}
@@ -668,35 +628,7 @@ const HomePage = () => {
 
           {/* Hero */}
           <section className="relative flex flex-col items-center px-6 pb-20 pt-6 xl:pt-20">
-            <FloatCard
-              mx={mx}
-              my={my}
-              depth={34}
-              tilt={-6}
-              className="left-[4%] top-[110px]"
-            >
-              <BrowserWire />
-            </FloatCard>
-            <FloatCard
-              mx={mx}
-              my={my}
-              depth={-42}
-              tilt={5}
-              delay={0.3}
-              className="right-[4%] top-[210px]"
-            >
-              <DashWire />
-            </FloatCard>
-            <FloatCard
-              mx={mx}
-              my={my}
-              depth={24}
-              tilt={4}
-              delay={0.6}
-              className="left-[11%] top-[430px]"
-            >
-              <LivePill />
-            </FloatCard>
+            <Scene mx={mx} my={my} scrollY={scrollY} />
 
             <div className="relative z-10 flex w-full max-w-2xl flex-col items-center">
               {/* Promo badge */}
@@ -705,7 +637,8 @@ const HomePage = () => {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2, duration: 0.6 }}
                 whileHover={{ scale: 1.05 }}
-                className="relative flex cursor-default items-center gap-2 overflow-hidden rounded-full border border-white/20 bg-white/10 p-1.5 pr-3 text-[13px] text-white/90 backdrop-blur-md"
+                style={{ boxShadow: KEY_SHADOW }}
+                className="relative flex cursor-default items-center gap-2 overflow-hidden rounded-full border border-white/25 bg-black/50 p-1.5 pr-3 text-[13px] text-white/90 backdrop-blur-md"
               >
                 <span className="flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-semibold tracking-wider text-black">
                   <SparklesIcon size={11} />
@@ -715,71 +648,64 @@ const HomePage = () => {
                 <motion.span
                   className="pointer-events-none absolute inset-y-0 left-0 w-1/3 -skew-x-12"
                   style={{
-                    background:
-                      "linear-gradient(90deg, transparent, rgba(255,255,255,.4), transparent)",
+                    background: "linear-gradient(90deg, transparent, rgba(255,255,255,.4), transparent)",
                   }}
                   animate={{ x: ["-150%", "450%"] }}
-                  transition={{
-                    duration: 1.4,
-                    repeat: Infinity,
-                    repeatDelay: 2.8,
-                    ease: "easeInOut",
-                  }}
+                  transition={{ duration: 1.4, repeat: Infinity, repeatDelay: 2.8, ease: "easeInOut" }}
                 />
               </motion.div>
 
-              {/* Title */}
-              <motion.h1
-                variants={stagger(0.5, 0.035)}
-                initial="hidden"
-                animate="show"
-                className="mt-5 text-center text-5xl font-semibold leading-[1.05] tracking-tight text-white md:text-7xl"
+              {/* Title: extruded 3D lettering that tilts with the cursor */}
+              <motion.div
+                style={{ rotateX: titleRotX, rotateY: titleRotY, transformPerspective: 1100 }}
+                className="mt-5"
               >
-                <span className="block">
-                  <HoverText text="Let's Build" />
-                </span>
-                <span className="block">
-                  <HoverText text="Your" />{" "}
-                  <span className="relative inline-block">
-                    <HoverText
-                      text="App"
-                      className="font-serif font-normal italic"
-                    />
-                    <svg
-                      className="pointer-events-none absolute -bottom-1 left-0 h-3 w-full"
-                      viewBox="0 0 200 12"
-                      preserveAspectRatio="none"
-                      aria-hidden="true"
-                    >
-                      <motion.path
-                        d="M2 8 C 40 2, 80 12, 120 5 S 180 4, 198 8"
-                        fill="none"
-                        stroke="#ffffff"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        initial={{ pathLength: 0 }}
-                        animate={{ pathLength: 1 }}
-                        transition={{
-                          delay: 1.5,
-                          duration: 0.9,
-                          ease: "easeInOut",
-                        }}
-                      />
-                    </svg>
-                  </span>{" "}
-                  <HoverText text="Together" />
-                </span>
-              </motion.h1>
+                <motion.h1
+                  variants={stagger(0.5, 0.035)}
+                  initial="hidden"
+                  animate="show"
+                  style={{ textShadow: titleShadow }}
+                  className="text-center text-5xl font-semibold leading-[1.05] tracking-tight text-white md:text-7xl"
+                >
+                  <span className="block">
+                    <HoverText text="Let's Build" />
+                  </span>
+                  <span className="block">
+                    <HoverText text="Your" />{" "}
+                    <span className="relative inline-block">
+                      <HoverText text="App" className="font-serif font-normal italic" />
+                      <svg
+                        className="pointer-events-none absolute -bottom-1 left-0 h-3 w-full"
+                        viewBox="0 0 200 12"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                      >
+                        <motion.path
+                          d="M2 8 C 40 2, 80 12, 120 5 S 180 4, 198 8"
+                          fill="none"
+                          stroke="#ffffff"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ delay: 1.5, duration: 0.9, ease: "easeInOut" }}
+                        />
+                      </svg>
+                    </span>{" "}
+                    <HoverText text="Together" />
+                  </span>
+                </motion.h1>
+              </motion.div>
 
               <motion.p
                 variants={fadeBlur}
                 initial="hidden"
                 animate="show"
                 transition={{ delay: 1.4 }}
-                className="mt-5 max-w-xl text-center text-sm leading-relaxed text-white/65 md:text-base"
+                className="mt-6 max-w-xl text-center text-sm leading-relaxed text-white/65 md:text-base"
               >
-                Describe your idea and watch AI design, structure and launch
-                your website instantly. No coding required.
+                Describe your idea and watch AI design, structure and launch your website instantly. No coding
+                required.
               </motion.p>
 
               {/* Prompt Input */}
@@ -788,36 +714,37 @@ const HomePage = () => {
                 initial="hidden"
                 animate="show"
                 transition={{ delay: 1.65 }}
-                className="w-full"
+                className="mt-1 w-full"
               >
-                <PromptInput
-                  onSubmit={handleGenerate}
-                  loading={generatingProject}
-                  placeholder="Create a Portfolio Website..."
-                  variant="glass"
-                  autoFocus
-                />
+                <BeamFrame>
+                  <PromptInput
+                    onSubmit={handleGenerate}
+                    loading={generatingProject}
+                    placeholder="Create a Portfolio Website..."
+                    variant="glass"
+                    autoFocus
+                  />
+                </BeamFrame>
               </motion.div>
 
-              {/* Scrolling Marquee Tags */}
+              {/* Scrolling marquee tags, lying on a tilted plane */}
               <motion.div
                 variants={fadeBlur}
                 initial="hidden"
                 animate="show"
                 transition={{ delay: 1.9 }}
-                className="mt-5 w-full space-y-1"
+                className="mt-6 w-full"
+                style={{ perspective: 900 }}
               >
-                <MarqueeRow
-                  tags={homeTags}
-                  onPick={handleGenerate}
-                  disabled={generatingProject}
-                />
-                <MarqueeRow
-                  tags={[...homeTags].reverse()}
-                  reverse
-                  onPick={handleGenerate}
-                  disabled={generatingProject}
-                />
+                <div className="space-y-1" style={{ transform: "rotateX(14deg)", transformOrigin: "50% 0%" }}>
+                  <MarqueeRow tags={homeTags} onPick={handleGenerate} disabled={generatingProject} />
+                  <MarqueeRow
+                    tags={[...homeTags].reverse()}
+                    reverse
+                    onPick={handleGenerate}
+                    disabled={generatingProject}
+                  />
+                </div>
               </motion.div>
 
               {/* All Projects */}
@@ -828,20 +755,20 @@ const HomePage = () => {
                   transition={{ delay: 2.1, duration: 0.7 }}
                   className="mt-12 w-full"
                 >
-                  <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-3">
-                    <p className="text-xs font-medium uppercase tracking-widest text-zinc-100">
-                      All Projects
-                    </p>
+                  <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+                    <p className="text-xs font-medium uppercase tracking-widest text-zinc-100">All Projects</p>
                     <span className="text-xs font-normal text-zinc-100">
-                      <Count to={projects.length} />{" "}
-                      {projects.length === 1 ? "Project" : "Projects"}
+                      <Count to={projects.length} /> {projects.length === 1 ? "Project" : "Projects"}
                     </span>
                   </div>
 
-                  <div className="max-h-[80vh] space-y-2 overflow-y-auto pr-1">
+                  <div
+                    className="grid max-h-[80vh] grid-cols-1 gap-3 overflow-y-auto p-1 sm:grid-cols-2"
+                    style={{ perspective: 1200 }}
+                  >
                     <AnimatePresence initial={false} mode="popLayout">
                       {projects.map((p, i) => (
-                        <ProjectRow
+                        <ProjectCard
                           key={p._id}
                           p={p}
                           index={i}

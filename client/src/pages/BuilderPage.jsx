@@ -10,7 +10,12 @@ import {
   useSpring,
   useTransform,
 } from "framer-motion";
-import { FolderTreeIcon, GripVerticalIcon, MessageSquareIcon, XIcon } from "lucide-react";
+import {
+  FolderTreeIcon,
+  GripVerticalIcon,
+  MessageSquareIcon,
+  XIcon,
+} from "lucide-react";
 
 import { useAppContext } from "../context/AppContext";
 import BuilderHeader from "../components/BuilderHeader";
@@ -142,20 +147,34 @@ function Tabs({ value, onChange, fileCount }) {
 
 /* -------------------------------- status bar -------------------------------- */
 
-function StatusBar({ label, busy, failed, version, fileCount, activeFile, publishing }) {
+function StatusBar({
+  label,
+  busy,
+  failed,
+  version,
+  fileCount,
+  activeFile,
+  publishing,
+}) {
   return (
     <div className="relative z-10 flex shrink-0 items-center gap-3 border-t border-white/10 px-4 py-1.5 text-[11px] text-zinc-500">
       <span
         className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 font-semibold ${
-          failed ? "border-white bg-white text-black" : "border-white/25 text-white"
+          failed
+            ? "border-white bg-white text-black"
+            : "border-white/25 text-white"
         }`}
       >
         {failed ? (
           <XIcon size={10} strokeWidth={3} />
         ) : (
           <span className="relative flex size-2">
-            {busy && <span className="absolute inline-flex size-full animate-ping rounded-full bg-white opacity-70" />}
-            <span className={`relative inline-flex size-2 rounded-full ${busy ? "bg-white" : "bg-zinc-400"}`} />
+            {busy && (
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-white opacity-70" />
+            )}
+            <span
+              className={`relative inline-flex size-2 rounded-full ${busy ? "bg-white" : "bg-zinc-400"}`}
+            />
           </span>
         )}
         {publishing ? "Publishing" : label}
@@ -165,7 +184,10 @@ function StatusBar({ label, busy, failed, version, fileCount, activeFile, publis
         {fileCount} file{fileCount === 1 ? "" : "s"}
       </span>
       {activeFile && (
-        <span className="ml-auto hidden max-w-[40%] truncate text-zinc-400 sm:block" title={activeFile}>
+        <span
+          className="ml-auto hidden max-w-[40%] truncate text-zinc-400 sm:block"
+          title={activeFile}
+        >
           {activeFile}
         </span>
       )}
@@ -207,16 +229,6 @@ const BuilderPage = () => {
     loadProject(id);
   }, [id]);
 
-  useEffect(() => {
-    if (!id || !activeProject) return;
-    if (activeProject.status === "Pending" || activeProject.status === "Generating") {
-      const interval = setInterval(() => {
-        loadProject(id, true);
-      }, 1500);
-      return () => clearInterval(interval);
-    }
-  }, [id, loadProject, activeProject]);
-
   const handleOpenPreview = () => {
     if (!id) return;
     window.open(`/preview/${id}`, "_blank");
@@ -250,8 +262,14 @@ const BuilderPage = () => {
   const my = useMotionValue(0);
   const sx = useMotionValue(-400);
   const sy = useMotionValue(-400);
-  const gridX = useSpring(useTransform(mx, [-0.5, 0.5], [14, -14]), { stiffness: 60, damping: 20 });
-  const gridY = useSpring(useTransform(my, [-0.5, 0.5], [14, -14]), { stiffness: 60, damping: 20 });
+  const gridX = useSpring(useTransform(mx, [-0.5, 0.5], [14, -14]), {
+    stiffness: 60,
+    damping: 20,
+  });
+  const gridY = useSpring(useTransform(my, [-0.5, 0.5], [14, -14]), {
+    stiffness: 60,
+    damping: 20,
+  });
   const spot = useMotionTemplate`radial-gradient(420px circle at ${sx}px ${sy}px, rgba(255,255,255,0.10), transparent 70%)`;
 
   const onPageMove = (e) => {
@@ -299,7 +317,13 @@ const BuilderPage = () => {
   const failed = status === "Failed";
   const showProgress = busy || failed;
   const fileCount = Object.keys(activeProject.files || {}).length;
-  const statusLabel = failed ? "Failed" : status === "Pending" ? "Planning" : busy ? "Generating" : "Ready";
+  const statusLabel = failed
+    ? "Failed"
+    : status === "Pending"
+      ? "Planning"
+      : busy
+        ? "Generating"
+        : "Ready";
 
   const FRAME =
     "rounded-2xl border border-white/20 shadow-[0_20px_60px_-25px_rgba(255,255,255,0.15),0_6px_0_0_#18181b] transition-[border-color,box-shadow] duration-300 hover:border-white/50 hover:shadow-[0_20px_70px_-20px_rgba(255,255,255,0.28),0_6px_0_0_#27272a]";
@@ -324,7 +348,11 @@ const BuilderPage = () => {
             backgroundSize: "18px 18px, 100% 100%",
           }}
         />
-        <motion.div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0" style={{ background: spot }} />
+        <motion.div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-0"
+          style={{ background: spot }}
+        />
 
         {/* light beam while the agent works or the site publishes */}
         <AnimatePresence>
@@ -339,7 +367,11 @@ const BuilderPage = () => {
               <motion.span
                 className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white to-transparent"
                 animate={{ x: ["-100%", "300%"] }}
-                transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
+                transition={{
+                  duration: 1.4,
+                  repeat: Infinity,
+                  ease: "easeInOut",
+                }}
               />
             </motion.div>
           )}
@@ -368,33 +400,56 @@ const BuilderPage = () => {
         </motion.div>
 
         {/* Main layout */}
-        <div ref={bodyRef} className="relative z-10 flex min-h-0 flex-1 p-3" style={{ perspective: 1600 }}>
+        <div
+          ref={bodyRef}
+          className="relative z-10 flex min-h-0 flex-1 p-3"
+          style={{ perspective: 1600 }}
+        >
           {/* Left sidebar */}
           <motion.aside
             initial={{ opacity: 0, rotateY: -22, x: -40 }}
             animate={{ opacity: 1, rotateY: 0, x: 0 }}
-            transition={{ type: "spring", stiffness: 80, damping: 16, delay: 0.08 }}
+            transition={{
+              type: "spring",
+              stiffness: 80,
+              damping: 16,
+              delay: 0.08,
+            }}
             style={{ width: sideW, transformOrigin: "left center" }}
             className={`flex shrink-0 flex-col overflow-hidden bg-[#050505] ${FRAME} ${
               dragging ? "pointer-events-none" : ""
             }`}
           >
             <div className="shrink-0 p-2">
-              <Tabs value={leftTab} onChange={setLeftTab} fileCount={fileCount} />
+              <Tabs
+                value={leftTab}
+                onChange={setLeftTab}
+                fileCount={fileCount}
+              />
             </div>
 
-            <div className="mx-2 mb-2 min-h-0 flex-1 overflow-hidden rounded-xl bg-white" style={{ perspective: 900 }}>
+            <div
+              className="mx-2 mb-2 min-h-0 flex-1 overflow-hidden rounded-xl bg-white"
+              style={{ perspective: 900 }}
+            >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={leftTab}
-                  initial={{ opacity: 0, rotateY: leftTab === "chat" ? -18 : 18 }}
+                  initial={{
+                    opacity: 0,
+                    rotateY: leftTab === "chat" ? -18 : 18,
+                  }}
                   animate={{ opacity: 1, rotateY: 0 }}
                   exit={{ opacity: 0, rotateY: leftTab === "chat" ? 18 : -18 }}
                   transition={{ duration: 0.16 }}
                   className="h-full w-full"
                 >
                   {leftTab === "chat" ? (
-                    <ChatPanel messages={activeProject.messages} onSend={handleChat} loading={chatLoading} />
+                    <ChatPanel
+                      messages={activeProject.messages}
+                      onSend={handleChat}
+                      loading={chatLoading}
+                    />
                   ) : (
                     <FileExplorer
                       files={activeProject.files}
@@ -429,7 +484,11 @@ const BuilderPage = () => {
           >
             <motion.span
               animate={{ scaleY: dragging ? 1.25 : 1 }}
-              style={{ boxShadow: dragging ? "0 0 20px rgba(255,255,255,0.6)" : "0 2px 0 0 #3f3f46" }}
+              style={{
+                boxShadow: dragging
+                  ? "0 0 20px rgba(255,255,255,0.6)"
+                  : "0 2px 0 0 #3f3f46",
+              }}
               className={`grid h-14 w-3.5 place-items-center rounded-md border transition-colors group-focus-visible:ring-2 group-focus-visible:ring-white ${
                 dragging
                   ? "border-white bg-white text-black"
@@ -457,7 +516,12 @@ const BuilderPage = () => {
           <motion.main
             initial={{ opacity: 0, rotateY: 22, x: 40 }}
             animate={{ opacity: 1, rotateY: 0, x: 0 }}
-            transition={{ type: "spring", stiffness: 80, damping: 16, delay: 0.16 }}
+            transition={{
+              type: "spring",
+              stiffness: 80,
+              damping: 16,
+              delay: 0.16,
+            }}
             style={{ transformOrigin: "right center" }}
             className={`min-w-0 flex-1 overflow-hidden bg-white ${FRAME} ${dragging ? "pointer-events-none" : ""}`}
           >
@@ -474,7 +538,11 @@ const BuilderPage = () => {
                 {showProgress ? (
                   <AgentProgressDashboard project={activeProject} />
                 ) : (
-                  <PreviewPanel project={activeProject} activeFile={activeFile} showCode={showCode} />
+                  <PreviewPanel
+                    project={activeProject}
+                    activeFile={activeFile}
+                    showCode={showCode}
+                  />
                 )}
               </motion.div>
             </AnimatePresence>
@@ -492,7 +560,12 @@ const BuilderPage = () => {
           publishing={publishing}
         />
 
-        {publishUrl && <PublishModal publishUrl={publishUrl} onClose={() => setPublishUrl(null)} />}
+        {publishUrl && (
+          <PublishModal
+            publishUrl={publishUrl}
+            onClose={() => setPublishUrl(null)}
+          />
+        )}
       </div>
     </MotionConfig>
   );
