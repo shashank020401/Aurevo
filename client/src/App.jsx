@@ -6,7 +6,10 @@ import Home from "./pages/HomePage";
 import BuilderPage from "./pages/BuilderPage";
 import PreviewPage from "./pages/PreviewPage";
 import PublishPage from "./pages/PublishPage";
+import Trademark from "./components/Policies/Trademark";
+import Footer from "./components/Footer";
 import { Toaster } from "react-hot-toast";
+import Guildlines from "./components/Policies/Guildlines";
 
 const App = () => {
   return (
@@ -28,6 +31,24 @@ const App = () => {
 
         {/* Public Routes */}
         <Route path="/publish/:id" element={<PublishPage />} />
+        <Route
+          path="/brand-guidelines"
+          element={
+            <>
+              <Guildlines />
+              <Footer />
+            </>
+          }
+        />
+        <Route
+          path="/trademark-policy"
+          element={
+            <>
+              <Trademark />
+              <Footer />
+            </>
+          }
+        />
 
         {/* Catch-All */}
         <Route path="*" element={<Navigate to="/" replace />} />
