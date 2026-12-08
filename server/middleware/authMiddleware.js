@@ -1,0 +1,23 @@
+import jwt from 'jsonwebtoken'
+
+export function authMiddleware(req, res, next) {
+
+    const token = req.cookies.token
+
+    if (!token) {
+        res.status(401).json({
+            error: 'Access Denied. No Session Token Provided.'
+        })
+    }
+
+    try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'fallback_secret')
+        req.user = decoded
+        next()
+    } catch (err) {
+        res.status(401).json({
+            error: 'Session Expired or Invalid. Please SignIn Again. !!'
+        })
+    }
+
+}
