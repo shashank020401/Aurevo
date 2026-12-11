@@ -16,7 +16,7 @@ import { Renderer, Program, Mesh, Triangle } from "ogl";
  *
  * - OGL: live WebGL "liquid smoke" shader in black & white that bends around the cursor
  * - Framer Motion: staggered word reveals, mouse parallax, cursor spotlight, spring hovers
- * - Your /bg-image.png stays as the fallback while WebGL starts (or if it is unavailable)
+ * - Your /bg-img.png stays as the fallback while WebGL starts (or if it is unavailable)
  */
 
 /* ------------------------------ OGL shader ------------------------------ */
@@ -326,7 +326,7 @@ const LoginLeft = () => {
         "
       >
         {/* fallback image (grayscale) -> live shader -> readability gradient -> cursor spotlight */}
-        <div className="absolute inset-0 z-0 bg-[url('/bg-image.png')] bg-cover bg-center bg-no-repeat grayscale" />
+        <div className="absolute inset-0 z-0 bg-[url('/bg-img.png')] bg-cover bg-center bg-no-repeat grayscale" />
         <ShaderBackground />
         <div
           className="absolute inset-0 z-[1] pointer-events-none"

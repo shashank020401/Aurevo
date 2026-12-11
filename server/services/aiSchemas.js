@@ -1,8 +1,7 @@
 import { z } from "zod";
 
-
 export const GenerationResultSchema = z.object({
-    files: z.record(z.string(),  z.string()),
+    files: z.record(z.string(), z.string()),
     description: z.string().default('Generated project')
 })
 
@@ -24,12 +23,12 @@ export const FilePlanSchema = z.object({
         z.object({
             path: z.string(),
             description: z.string(),
-            exports: z.string().optional().default(""),
-            imports: z.array(z.string()).optional().default([]),
+            exports: z.string(),
+            imports: z.array(z.string()),
         })
     ),
-    projectName: z.string().default('Generated Project'),
-    projectDescription: z.string().default('A React project')
+    projectName: z.string(),
+    projectDescription: z.string()
 })
 
 export const FileCodeSchema = z.object({

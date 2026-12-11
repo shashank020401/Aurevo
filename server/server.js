@@ -8,20 +8,18 @@ import authRouter from "./routes/authRoutes.js";
 import projectRouter from "./routes/projectRoutes.js";
 
 const app = express();
+const requiredEnv = ["MONGODB_URI", "JWT_SECRET", "ORIGINS", "OPENROUTER_API_KEY"];
+const missingEnv = requiredEnv.filter((name) => !process.env[name]?.trim());
+if (missingEnv.length) {
+    throw new Error(`Missing required environment variables: ${missingEnv.join(", ")}`);
+}
 
 await connectToDatabase();
 
-app.use(cors({ origin: process.env.ORIGINS.split(","), credentials: true }));
+const origins = process.env.ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean);
+app.use(cors({ origin: origins, credentials: true }));
 app.use(express.json());
 app.use(cookieParser());
-
-// Centralized error handling middleware
-app.use((err, _req, res, _next) => {
-    console.error(`[Error]: ${err.message}`);
-    res.status(500).json({
-        error: err.message
-    })
-})
 
 app.get("/", (req, res) => {
     res.status(200).json({
@@ -38,6 +36,12 @@ app.get("/", (req, res) => {
 });
 app.use("/api/auth", authRouter)
 app.use("/api/projects", projectRouter)
+
+app.use((err, _req, res, next) => {
+    if (res.headersSent) return next(err);
+    console.error(`[Error]: ${err.message}`);
+    res.status(err.status || 500).json({ error: err.message });
+});
 
 const port = process.env.PORT || 3000;
 app.listen(port, () => {

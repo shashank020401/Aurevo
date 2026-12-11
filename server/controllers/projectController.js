@@ -65,6 +65,8 @@ export async function createProject(req, res) {
 
 // BG Worker To Progessive Generate Files & Update DB
 async function runBackgroundGeneration(projectId, prompt) {
+    let pendingFileSave = Promise.resolve()
+
     try {
 
         console.log(`[Aurevo AI] Initiating website generation | Project: ${projectId}`)
@@ -92,22 +94,24 @@ async function runBackgroundGeneration(projectId, prompt) {
                     currentFile: path
                 })
             },
-            onFileComplete: async (path, code) => {
-                console.log(`[Aurevo AI] File generated successfully: ${path} | Project: ${projectId}`);
+            onFileComplete: (path, code) => {
+                // Each save replaces the files object, so serialize concurrent completions.
+                const save = pendingFileSave.then(async () => {
+                    const project = await Project.findById(projectId)
+                    if (!project) return
 
-                if (project) {
-                    project.files = project.files || {}
                     project.files[path] = { content: code, hash: hashContent(code) }
-                    project.filesGenerated = [...Project(project.filesGenerated || []), path]
+                    project.filesGenerated.addToSet(path)
                     project.messages.push({
                         role: "assistant",
                         content: `Successfully generated "${path}"`,
                         timestamp: new Date(),
                     })
-                    project.currentFile = null
                     project.markModified("files")
                     await project.save()
-                }
+                })
+                pendingFileSave = save.catch(() => {})
+                return save
             }
         })
 
@@ -116,6 +120,7 @@ async function runBackgroundGeneration(projectId, prompt) {
         const project = await Project.findById(projectId)
         if (project) {
             project.status = "Completed"
+            project.currentFile = null
             project.version = 1;
             if (result.description) {
                 project.name = result.description
@@ -129,15 +134,20 @@ async function runBackgroundGeneration(projectId, prompt) {
         }
 
     } catch (err) {
-        console.error(`[Aurevo AI] Critical generation failure | Project: ${projectId}`, err);
+        const providerError = err.lastError ?? err;
+        const message = providerError.statusCode === 429
+            ? "The AI provider rate limit was reached. Please try again when quota is available."
+            : err.message;
+        console.error(`[Aurevo AI] Critical generation failure | Project: ${projectId} | ${message}`);
 
         await Project.findByIdAndUpdate(projectId, {
             status: "Failed",
-            error: err.message,
+            currentFile: null,
+            error: message,
             $push: {
                 messages: {
                     role: "assistant",
-                    content: `Website generation failed: ${err.message}`,
+                    content: `Website generation failed: ${message}`,
                     timestamp: new Date(),
                 }
             }
@@ -285,9 +295,7 @@ export async function updateProjectFiles(req, res) {
 
     const filesObj = {};
     for (const [path, entry] of Object.entries(project.files)) {
-        if (typeof content === 'string') {
-            filesObj[path] = entry.content
-        }
+        filesObj[path] = entry.content
     }
 
     res.json({
