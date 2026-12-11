@@ -851,7 +851,7 @@ const AuthPage = ({ mode }) => {
                               label="Full Name"
                               value={name}
                               onChange={(e) => setName(e.target.value)}
-                              placeholder="Monkey D.Luffy"
+                              placeholder="Patrick Jane"
                             />
                           </motion.div>
                         )}
