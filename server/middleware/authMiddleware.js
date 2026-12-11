@@ -5,7 +5,7 @@ export function authMiddleware(req, res, next) {
     const token = req.cookies.token
 
     if (!token) {
-        res.status(401).json({
+       return res.status(401).json({
             error: 'Access Denied. No Session Token Provided.'
         })
     }
