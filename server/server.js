@@ -17,6 +17,7 @@ if (missingEnv.length) {
 await connectToDatabase();
 
 const origins = process.env.ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean);
+origins.push("https://aurevo-weld.vercel.app");
 app.use(cors({ origin: origins, credentials: true }));
 app.use(express.json());
 app.use(cookieParser());

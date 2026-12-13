@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://aurevo-server.vercel.app/:path*"
+      "destination": "https://aurevo-server-2cuxtutzf-tony-2899.vercel.app/:path*"
     },
     {
       "source": "/(.*)",
