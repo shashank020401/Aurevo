@@ -20,6 +20,7 @@ const allowedOrigins = new Set([
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "https://aurevo-weld.vercel.app",
+    ...(process.env.ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean),
 ]);
 
 app.use(cors({
