@@ -629,7 +629,7 @@ const AuthPage = ({ mode }) => {
         err.message ||
           (mode === "login"
             ? "Invalid Email or Password"
-            : "Registration Failed"),
+            : "Registration Failed !!"),
       );
     } finally {
       setLoading(false);
