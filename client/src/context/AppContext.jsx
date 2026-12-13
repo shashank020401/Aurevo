@@ -12,6 +12,15 @@ import debounce from "lodash.debounce";
 
 const AppContext = createContext(undefined);
 
+function getApiErrorMessage(error, fallback) {
+  const response = error?.response;
+  const details = response?.data?.error;
+  const message = typeof details === "string" ? details : details?.message;
+  if (typeof message === "string" && message.trim()) return message;
+  if (response?.status === 404) return "The server endpoint could not be reached.";
+  return fallback;
+}
+
 export function AppContextProvider({ children }) {
   const navigate = useNavigate();
 
@@ -60,7 +69,7 @@ export function AppContextProvider({ children }) {
     } catch (err) {
       console.error("Login Failed:", err);
 
-      const errMsg = err?.response?.data?.error || "Invalid Email or Password";
+      const errMsg = getApiErrorMessage(err, "Login Failed");
 
       toast.error(errMsg);
       throw new Error(errMsg);
@@ -82,7 +91,7 @@ export function AppContextProvider({ children }) {
     } catch (err) {
       console.error("Registration Failed:", err);
 
-      const errMsg = err?.response?.data?.error || "Registration Failed";
+      const errMsg = getApiErrorMessage(err, "Registration Failed");
 
       toast.error(errMsg);
       throw new Error(errMsg);
@@ -175,7 +184,7 @@ export function AppContextProvider({ children }) {
         navigate(`/builder/${data._id}`);
       } catch (err) {
         console.error("Failed To Generate Project:", err);
-        toast.error(err?.response?.data?.error || "Failed To Generate Project");
+        toast.error(getApiErrorMessage(err, "Failed To Generate Project"));
       } finally {
         setGeneratingProject(false);
       }
@@ -195,7 +204,7 @@ export function AppContextProvider({ children }) {
         toast.success("Project Deleted Successfully !!");
       } catch (err) {
         console.error("Failed To Delete Project:", err);
-        toast.error(err?.response?.data?.error || "Failed To Delete Project");
+        toast.error(getApiErrorMessage(err, "Failed To Delete Project"));
       }
     },
     [user],
@@ -219,7 +228,7 @@ export function AppContextProvider({ children }) {
         }
       } catch (err) {
         console.error("Revision Request Failed:", err);
-        toast.error(err?.response?.data?.error || "Revision Request Failed");
+        toast.error(getApiErrorMessage(err, "Revision Request Failed"));
       } finally {
         setChatLoading(false);
       }
