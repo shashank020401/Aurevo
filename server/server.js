@@ -8,7 +8,7 @@ import authRouter from "./routes/authRoutes.js";
 import projectRouter from "./routes/projectRoutes.js";
 
 const app = express();
-const requiredEnv = ["MONGODB_URI", "JWT_SECRET", "ORIGINS", "OPENROUTER_API_KEY"];
+const requiredEnv = ["MONGODB_URI", "JWT_SECRET", "OPENROUTER_API_KEY"];
 const missingEnv = requiredEnv.filter((name) => !process.env[name]?.trim());
 if (missingEnv.length) {
     throw new Error(`Missing required environment variables: ${missingEnv.join(", ")}`);
@@ -16,9 +16,22 @@ if (missingEnv.length) {
 
 await connectToDatabase();
 
-const origins = process.env.ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean);
-origins.push("https://aurevo-weld.vercel.app");
-app.use(cors({ origin: origins, credentials: true }));
+const allowedOrigins = new Set([
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://aurevo-weld.vercel.app",
+]);
+
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin)) {
+            callback(null, true);
+            return;
+        }
+        callback(new Error("Origin not allowed by CORS"));
+    },
+    credentials: true,
+}));
 app.use(express.json());
 app.use(cookieParser());
 
